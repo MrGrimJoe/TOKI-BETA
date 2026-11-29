@@ -140,14 +140,14 @@ def load_labels(data_dir):
 # ── replay ───────────────────────────────────────────────────────────────
 
 def current_match(phrase, window):
-    """app_control.resolve_target() run against a saved screen."""
+    """app_control.resolve_target() run against a saved screen: (match, reason)."""
     tree = [ev._Elem(d) for d in window["elements"]]
     saved = (ac._get_focused_window, ac._get_focused_window_title, ac._ocr_find_text_on_screen)
     ac._get_focused_window = lambda: ev._Win(tree)
     ac._get_focused_window_title = lambda: None
     ac._ocr_find_text_on_screen = lambda *a, **k: None
     try:
-        return ac.resolve_target(phrase)[0]
+        return ac.resolve_target(phrase)
     finally:
         ac._get_focused_window, ac._get_focused_window_title, ac._ocr_find_text_on_screen = saved
 
@@ -156,7 +156,10 @@ def score_label(phrase, window, index):
     """((current outcome, what it picked), (outcome with the general fallback, pick))."""
     els = window["elements"]
     target = ev.center(els[index])
-    match = current_match(phrase, window)
+    match, reason = current_match(phrase, window)
+    if isinstance(reason, ac.AskUser):  # TOKI would ask which one instead of clicking
+        asked = ("asked", " / ".join(m[2] for m, _type in reason.options))
+        return asked, asked
     if match is not None:
         result = ("correct" if (match[0], match[1]) == target else "wrong", match[2])
         return result, result
@@ -175,7 +178,8 @@ def _commit():
 
 
 def _tally(c):
-    return f"{c['correct']} correct, {c['wrong']} wrong, {c['miss']} missed"
+    asked = f", {c['asked'] + c['ask']} asked which one" if c["asked"] + c["ask"] else ""
+    return f"{c['correct']} correct, {c['wrong']} wrong, {c['miss']} missed{asked}"
 
 
 def cmd_run(args):
@@ -216,9 +220,9 @@ def cmd_run(args):
         f.write(report)
     with open(os.path.join(args.data, "history.log"), "a", encoding="utf-8") as f:
         f.write(f"{_dt.datetime.now().isoformat(timespec='seconds')} {_commit()} phrases={n} apps={len(apps)} "
-                f"current={now['correct']}/{now['wrong']}/{now['miss']} "
-                f"general={general['correct']}/{general['wrong']}/{general['miss']} "
-                f"generated={auto['correct']}/{auto['wrong']}/{auto['miss']}  (correct/wrong/missed)\n")
+                f"current={now['correct']}/{now['wrong']}/{now['miss']}/{now['asked']} "
+                f"general={general['correct']}/{general['wrong']}/{general['miss']}/{general['asked']} "
+                f"generated={auto['correct']}/{auto['wrong']}/{auto['miss']}/{auto['ask']}  (correct/wrong/missed/asked)\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(report)

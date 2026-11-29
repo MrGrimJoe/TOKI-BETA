@@ -150,7 +150,9 @@ def _run_window(app: str, window: Dict[str, Any], max_per_window: int, els):
         centers = {center(d) for d in group}
         for kind, desc in variants(group[0]["name"], rng).items():
             match, reason = ac.resolve_target(desc)
-            if match is None:
+            if isinstance(reason, ac.AskUser):
+                outcome = "ask"  # it asks which one instead of picking
+            elif match is None:
                 outcome = "miss"
             elif (match[0], match[1]) in centers:
                 outcome = "correct"
@@ -223,7 +225,7 @@ def markdown(report: Dict[str, Any]) -> str:
     t: Counter = Counter()
     for k in KINDS:
         t.update(report["total"][k])
-    L += ["", f"**overall:** correct {rate(t, 'correct')}, wrong {rate(t, 'wrong')}, miss {rate(t, 'miss')}  (n={sum(t.values())})", ""]
+    L += ["", f"**overall:** correct {rate(t, 'correct')}, wrong {rate(t, 'wrong')}, miss {rate(t, 'miss')}, asked which one {rate(t, 'ask')}  (n={sum(t.values())})", ""]
     shown = 0
     L.append("### wrong-click examples (for a human to judge)")
     for app, a in sorted(report["apps"].items()):

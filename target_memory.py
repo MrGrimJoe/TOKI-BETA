@@ -76,6 +76,13 @@ class TargetMemory:
         self._data[self._key(window_title, target_description)] = identity
         self._save()
 
+    def set_proven(self, window_title: str, target_description: str, proven: bool) -> None:
+        """Whether a taught target may be used without asking first."""
+        entry = self.get(window_title, target_description)
+        if entry is not None:
+            entry["proven"] = proven
+            self._save()
+
     def forget(self, window_title: str, target_description: str) -> bool:
         self._load()
         key = self._key(window_title, target_description)

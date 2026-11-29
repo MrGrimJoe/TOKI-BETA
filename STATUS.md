@@ -1,5 +1,12 @@
 # TOKI — current status
 
+## After 0.3.71 — careful clicking
+
+* Equally scored controls are no longer resolved by tree order: TOKI numbers them and waits (`app_control.AskUser`, answered through `AppController.answer_pending`). A label nested in its own button counts as one control. The question expires after 120 s, any other message drops it, and nothing is clicked if the matches changed meanwhile. A click chain stops at the question.
+* After a left click on a button-like control the window is re-read (0.3 s, then 1 s). If names, toggle/selection/expand states, window title and top-level windows are all unchanged, the reply is "I clicked ..., but nothing on screen seemed to change." It never clicks again by itself. Skipped for right clicks, text boxes, and windows that take over 1.5 s to read.
+* A taught target is stored with `proven: false`, confirmed on first use, then trusted; a trusted one that changes nothing goes back to unconfirmed. Entries saved earlier stay trusted.
+* On the stored app captures (1,501 generated descriptions) the tie question fired 42 times; that test counts any same-named control as correct, so it shows the cost but not the benefit.
+
 ## After 0.3.71 — polite requests and greetings
 
 * "can/could/would/will you <action>?" is handled exactly like the plain order (`extractor.polite_order`). 0.3.71 had made the "?" form of lock and kill web-search.

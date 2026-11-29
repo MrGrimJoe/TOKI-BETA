@@ -167,7 +167,7 @@ class TestTeach(_TeachFixture):
         assert "the export button" in result
         assert "Photoshop" in result
         stored = mem.get("Photoshop", "the export button")
-        assert stored == {"name": "Export", "control_type": "Button", "class_name": "Btn"}
+        assert stored == {"name": "Export", "control_type": "Button", "class_name": "Btn", "proven": False}
 
 
 class TestTeachFromNextClick(_TeachFixture):

@@ -2005,7 +2005,7 @@ class WindowsAIAssistant:
             # missing detail. self._pending is already set by the single
             # -turn call above, so the user's next message answers it
             # normally; the remaining segments are simply not run.
-            if self._pending is not None:
+            if self._pending is not None or isinstance(getattr(self.app_controller, "pending_click", None), dict):
                 break
 
         # The UI reads "steps" to render one pill+narration+result block per
@@ -2090,6 +2090,16 @@ class WindowsAIAssistant:
                 user_prompt, on_output, on_done, on_thinking_token,
                 on_generate_token, on_generate_done,
             )
+
+        # ── Answer to "which one?" / "click it?" from app_control ───────
+        if isinstance(getattr(self.app_controller, "pending_click", None), dict):
+            answer = self.app_controller.answer_pending(user_prompt)
+            if answer is not None:
+                done = answer.startswith(('Clicked "', 'Typed into "'))
+                response = "Done." if done else answer
+                self._commit_history(user_prompt, response, intent="CLICK_ELEMENT")
+                return {"thinking": "", "response": response, "kind": "app_control",
+                        "intent": "CLICK_ELEMENT", "result": answer}
 
         # ── Canned greeting/closing reply (latency fix) ─────────────────
         # Runs before EVERYTHING else, including the scheduling/conditional
@@ -3547,6 +3557,10 @@ class WindowsAIAssistant:
             else:
                 response_text = result if isinstance(result, str) and result else thinking_text
             note = f"{thinking_text} (result: {result})" if result else thinking_text
+            if isinstance(getattr(self.app_controller, "pending_click", None), dict):
+                note, thinking_text = response_text, ""  # a question: nothing has been done yet
+            elif response_text.startswith('I clicked "'):
+                note, thinking_text = response_text, ""
             self._commit_history(user_prompt, note, intent=intent)
             return {"thinking": thinking_text, "response": response_text, "kind": "app_control",
                      "intent": intent, "result": result}

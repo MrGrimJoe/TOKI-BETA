@@ -96,3 +96,28 @@ def test_type_into_notepad_through_the_real_pywinauto_path():
     finally:
         subprocess.run(["taskkill", "/F", "/T", "/IM", "notepad.exe"], capture_output=True)
         proc.kill()
+
+
+def test_opening_a_real_menu_is_seen_as_a_change():
+    import app_control
+    from pywinauto.keyboard import send_keys
+    proc = subprocess.Popen(["notepad.exe"])
+    try:
+        win = _wait_window("Notepad")
+        assert win is not None, "Notepad window never appeared"
+        time.sleep(3)
+        try:
+            win.set_focus()
+        except Exception:
+            pass
+        time.sleep(1)
+
+        started = time.time()
+        result = app_control.AppController().click("file menu")
+        took = time.time() - started
+        print(f"click said {result!r} after {took:.2f}s")
+        send_keys("{ESC}")
+        assert result.startswith('Clicked "'), f"click said: {result!r}; elements seen: {_names(win)}"
+    finally:
+        subprocess.run(["taskkill", "/F", "/T", "/IM", "notepad.exe"], capture_output=True)
+        proc.kill()

@@ -82,6 +82,7 @@ Voice input is English only. Speech is transcribed on your machine; the speech m
 **Read this before using TOKI on files you care about.**
 
 - **Built-in commands run immediately.** This includes delete (to the Recycle Bin), killing a process and emptying the Recycle Bin.
+- **Clicking by name can still pick the wrong control.** When several controls match equally well, TOKI lists them and waits for a number. A target you taught it is confirmed (`yes`/`no`) before its first use. After a left click on a button, menu, tab, list item, checkbox or link, TOKI says so if nothing it can see changed; some actions, such as copying or saving, may change nothing visible.
 - **Questions are not orders.** "How do I kill a process", "is the recycle bin empty" and similar questions about delete, kill, lock or emptying the Recycle Bin do nothing; say it as an order ("kill chrome") to run it. A polite request ("can you lock my pc?") counts as an order unless it has a condition or a "not" in it. "After 10 minutes", "10 minutes from now", "in half an hour" and "in 1h" schedule the command.
 - **Don't rely on "when" or "if" requests.** Some ignore the condition: "when the battery is low, lock my pc" locks the PC straight away.
 - **Risky library commands ask first.** A `caution` or `destructive` command with up to two variables shows the exact command. Reply `yes` or click the mark to run it; any other message cancels it.

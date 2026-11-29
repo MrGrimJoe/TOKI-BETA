@@ -44,6 +44,7 @@ per-turn latency, so uia's slower tree walk is not the bottleneck.
 """
 
 import difflib
+from collections import Counter
 import os
 import re
 import threading
@@ -288,6 +289,153 @@ def _score(candidate_name: str, target_description: str) -> float:
 
 class TargetNotFound(Exception):
     """Raised internally, always caught -- never let this escape to the UI as a stack trace."""
+
+
+class AskUser(str):
+    """A resolve_target() reason meaning "ask before touching the mouse". The string is the question.
+
+    kind "choice": several different controls fit equally well.
+    kind "confirm": a taught target that hasn't been confirmed since it was taught.
+    options: ((x, y, name), control_type) in the order the question numbers them."""
+
+    def __new__(cls, question: str, kind: str, options):
+        self = super().__new__(cls, question)
+        self.kind, self.options = kind, list(options)
+        return self
+
+
+_TYPE_LABELS = {
+    "Button": "button", "CheckBox": "checkbox", "RadioButton": "option", "MenuItem": "menu item",
+    "ListItem": "list item", "TabItem": "tab", "Hyperlink": "link", "Edit": "text box", "ComboBox": "dropdown",
+    "TreeItem": "tree item", "Text": "text",
+}
+_MAX_CHOICES = 6
+
+
+def _distinct_targets(tied):
+    """The separate on-screen controls among equally scored (element, name) pairs, top-to-bottom.
+    A label nested inside its own button or list row is the same target, not a second choice."""
+    found = []  # (rect, (x, y, name), control_type)
+    for elem, name in tied:
+        try:
+            r = elem.rectangle()
+            box = (r.left, r.top, r.right, r.bottom)
+            ctrl_type = elem.element_info.control_type
+        except Exception:
+            continue
+        left, top, right, bottom = box
+        if right <= left or bottom <= top or right <= -10000 or bottom <= -10000:
+            continue
+        x, y = (left + right) // 2, (top + bottom) // 2
+
+        def inside(px, py, b):
+            return b[0] <= px <= b[2] and b[1] <= py <= b[3]
+
+        if any(inside(x, y, other) or inside(ox, oy, box) for other, (ox, oy, _), _t in found):
+            continue
+        found.append((box, (x, y, name), ctrl_type))
+    return sorted(found, key=lambda f: (f[0][1], f[0][0]))
+
+
+def _where(point, box) -> str:
+    """"top right", "left", "middle"... of `point` within the rectangle `box`."""
+    x, y = point
+    left, top, right, bottom = box
+    fx = (x - left) / max(1, right - left)
+    fy = (y - top) / max(1, bottom - top)
+    across = "left" if fx < 1 / 3 else "right" if fx > 2 / 3 else ""
+    down = "top" if fy < 1 / 3 else "bottom" if fy > 2 / 3 else ""
+    return f"{down} {across}".strip() or "middle"
+
+
+def _choice_question(target_description: str, window, found) -> AskUser:
+    try:
+        r = window.rectangle()
+        area = (r.left, r.top, r.right, r.bottom)
+    except Exception:
+        area = (min(f[0][0] for f in found), min(f[0][1] for f in found),
+                max(f[0][2] for f in found), max(f[0][3] for f in found))
+    shown = found[:_MAX_CHOICES]
+    lines = [f"{len(found)} things match \"{target_description}\" equally well. Which one? (listed top to bottom)"]
+    described = []
+    for _box, (x, y, name), ctrl_type in shown:
+        label = " ".join(name.split())  # element names can run to several lines
+        if len(label) > 60:
+            label = label[:59] + "\u2026"
+        described.append(f"\"{label}\" {_TYPE_LABELS.get(ctrl_type, ctrl_type)}, {_where((x, y), area)}")
+    for number, text in enumerate(described, 1):
+        twins = [f[1] for f, other in zip(shown, described) if other == text]
+        if len(twins) > 1:  # otherwise the lines would read exactly the same
+            side = "the left" if len({y for _x, y, _n in twins}) == 1 else "the top"
+            rank = described[:number].count(text)
+            text += f" ({('1st', '2nd', '3rd', '4th', '5th', '6th')[rank - 1]} from {side})"
+        lines.append(f"{number}) {text}")
+    if len(found) > len(shown):
+        lines.append(f"(only the first {len(shown)} are listed)")
+    lines.append("Reply with the number, or \"no\" to cancel.")
+    return AskUser("\n".join(lines), "choice", [(f[1], f[2]) for f in shown])
+
+
+_ORDINALS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+             "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6}
+_YES = {"yes", "y", "yeah", "yep", "sure", "ok", "okay", "do it", "click it", "go ahead", "confirm"}
+_NO = {"no", "n", "nope", "cancel", "neither", "none", "stop", "never mind", "nevermind", "don't", "dont"}
+
+
+def _parse_choice(reply: str, count: int, confirm: bool) -> Optional[int]:
+    """0-based option index, -1 for "no", or None when the message isn't an answer at all."""
+    text = re.sub(r"\s+", " ", re.sub(r"[.!?,]", " ", reply.lower())).strip()
+    text = re.sub(r"^(?:the )|(?: please)$", "", text)
+    if text in _NO:
+        return -1
+    if confirm and text in _YES:
+        return 0
+    text = re.sub(r" one$", "", re.sub(r"^(?:number |option |# ?)", "", text))
+    if text == "last":
+        return count - 1
+    digits = re.fullmatch(r"(\d+)(?:st|nd|rd|th)?", text)
+    number = int(digits.group(1)) if digits else _ORDINALS.get(text)
+    return number - 1 if number is not None and 1 <= number <= count else None
+
+
+# Clicking these is expected to change something visible. Text boxes and plain text just take focus.
+_VERIFY_TYPES = {"Button", "CheckBox", "RadioButton", "MenuItem", "ListItem", "TabItem", "Hyperlink", "TreeItem"}
+_CLICK_SETTLE_SECONDS = (0.3, 0.7)  # look again after each of these before saying nothing changed
+_VERIFY_BUDGET_SECONDS = 1.5        # a window slower than this to read isn't worth the delay of checking
+
+
+def _screen_state(window, name: str):
+    """A comparable summary of the window and the clicked control, or None if it can't be read."""
+    try:
+        elements = Counter()
+        types, states = set(), []
+        for e in window.descendants():
+            try:
+                ctrl_type, label = e.element_info.control_type, e.element_info.name or ""
+            except Exception:
+                continue
+            if ctrl_type == "ToolTip":  # hovering alone makes these appear
+                continue
+            elements[(ctrl_type, label)] += 1
+            if label == name:
+                types.add(ctrl_type)
+                for getter in ("get_toggle_state", "is_selected", "get_expand_state"):
+                    try:
+                        states.append((getter, getattr(e, getter)()))
+                    except Exception:
+                        continue
+    except Exception:
+        return None
+    try:
+        title = window.window_text()
+    except Exception:
+        title = None
+    try:  # a click may open a new window or popup menu outside this one
+        top = frozenset(w.handle for w in _Desktop(backend="uia").windows()
+                        if w.element_info.control_type != "ToolTip")
+    except Exception:
+        top = frozenset()
+    return types, (elements, tuple(states), title, top)
 
 
 def _identity_of(elem) -> Dict[str, str]:
@@ -739,8 +887,7 @@ def resolve_target(target_description: str) -> Tuple[Optional[Tuple[int, int, st
         return None, f"{type(e).__name__}: {e}"
 
     best_score = 0.0
-    best_elem = None
-    best_name = ""
+    tied = []  # every (element, name) sharing the best score, in tree order
 
     for elem in candidates:
         try:
@@ -761,10 +908,11 @@ def resolve_target(target_description: str) -> Tuple[Optional[Tuple[int, int, st
         score = _score(name, target_description)
         if score > best_score:
             best_score = score
-            best_elem = elem
-            best_name = name
+            tied = [(elem, name)]
+        elif tied and score == best_score:
+            tied.append((elem, name))
 
-    if best_elem is None or best_score < _MATCH_THRESHOLD:
+    if not tied or best_score < _MATCH_THRESHOLD:
         # No confident fuzzy match -- before giving up entirely, check
         # whether this exact (window, description) pair was taught before
         # (see target_memory.py / AppController.teach_from_next_click()).
@@ -773,6 +921,8 @@ def resolve_target(target_description: str) -> Tuple[Optional[Tuple[int, int, st
         # behavior for anything that already worked -- it only ever
         # recovers a case that would otherwise have been a clean miss.
         learned = _try_resolve_from_memory(target_description, candidates)
+        if isinstance(learned, AskUser):
+            return None, learned
         if learned is not None:
             return learned, None
         # OCR pre-check, before giving up entirely (see _ocr_find_text_on_
@@ -787,6 +937,14 @@ def resolve_target(target_description: str) -> Tuple[Optional[Tuple[int, int, st
             return ocr_match, None
         return None, None  # clean walk, genuinely no good match -- not an error
 
+    found = _distinct_targets(tied)
+    if len(found) > 1:
+        return None, _choice_question(target_description, win, found)
+    if found:
+        return found[0][1], None
+
+    # Nothing with a usable on-screen area: report the first one as before.
+    best_elem, best_name = tied[0]
     try:
         rect = best_elem.rectangle()
         cx = (rect.left + rect.right) // 2
@@ -796,7 +954,7 @@ def resolve_target(target_description: str) -> Tuple[Optional[Tuple[int, int, st
         return None, f"Found \"{best_name}\" but couldn't read its position: {type(e).__name__}: {e}"
 
 
-def _try_resolve_from_memory(target_description: str, candidates) -> Optional[Tuple[int, int, str]]:
+def _try_resolve_from_memory(target_description: str, candidates):
     """
     Second-tier lookup for resolve_target()'s clean-miss path: checks
     target_memory.py for a previously-taught identity for this exact
@@ -829,7 +987,12 @@ def _try_resolve_from_memory(target_description: str, candidates) -> Optional[Tu
                 rect = elem.rectangle()
                 cx = (rect.left + rect.right) // 2
                 cy = (rect.top + rect.bottom) // 2
-                return (cx, cy, identity["name"])
+                match = (cx, cy, identity["name"])
+                if learned.get("proven") is False:  # entries saved before this flag existed stay trusted
+                    return AskUser(
+                        f"You showed me \"{identity['name']}\" for \"{target_description}\" here, and I haven't "
+                        "used it since. Click it? (yes/no)", "confirm", [(match, identity["control_type"])])
+                return match
         except Exception:
             continue
     return None
@@ -1027,6 +1190,8 @@ class AppController:
             return "Cursor control isn't available on this system (pywinauto/UI Automation required)."
 
         match, reason = resolve_target(target_description)
+        if isinstance(reason, AskUser):
+            return self._ask(reason, target_description, {"action": "click", "double": double, "right": right})
         if match is None:
             if reason:
                 # A real error happened during resolution -- surface it
@@ -1036,7 +1201,21 @@ class AppController:
                 return f"Couldn't look for \"{target_description}\": {reason}"
             return f"Couldn't confidently find \"{target_description}\" on screen -- not clicking anything."
 
+        return self._press(target_description, match, double, right)
+
+    def _press(self, target_description: str, match, double: bool, right: bool) -> str:
         x, y, matched_name = match
+        window = before = None
+        if not right:  # context menus open outside the window, so a right click can't be checked reliably
+            started = time.monotonic()
+            try:
+                window = _get_focused_window()
+                before = _screen_state(window, matched_name)
+            except Exception:
+                before = None
+            if before is not None and (time.monotonic() - started > _VERIFY_BUDGET_SECONDS
+                                       or not before[0] & _VERIFY_TYPES):
+                before = None
         try:
             from pywinauto.mouse import click as mouse_click
             button = "right" if right else "left"
@@ -1046,20 +1225,87 @@ class AppController:
                 mouse_click(button=button, coords=(x, y))
             else:
                 mouse_click(button=button, coords=(x, y))
-            return f"Clicked \"{matched_name}\" at ({x}, {y})."
         except Exception as e:
             return f"Found \"{matched_name}\" but the click failed: {e}"
+        if before is not None and not self._screen_changed(window, matched_name, before):
+            self._distrust(target_description, matched_name)
+            return f"I clicked \"{matched_name}\", but nothing on screen seemed to change."
+        return f"Clicked \"{matched_name}\" at ({x}, {y})."
+
+    @staticmethod
+    def _screen_changed(window, name: str, before) -> bool:
+        for wait in _CLICK_SETTLE_SECONDS:
+            time.sleep(wait)
+            after = _screen_state(window, name)
+            if after is None or after[1] != before[1]:  # unreadable usually means the window closed
+                return True
+        return False
+
+    @staticmethod
+    def _distrust(target_description: str, matched_name: str) -> None:
+        """A taught target that did nothing goes back to being confirmed first."""
+        title = _get_focused_window_title()
+        if title:
+            learned = _target_memory.get(title, target_description)
+            if learned and learned.get("name") == matched_name:
+                _target_memory.set_proven(title, target_description, False)
+
+    # ── questions about which thing to click ────────────────────────────
+    pending_click: Optional[Dict] = None
+    _PENDING_SECONDS = 120.0  # an old "yes" must never click something
+
+    def _ask(self, question: "AskUser", target_description: str, do: Dict) -> str:
+        self.pending_click = {"ask": question, "target": target_description, "do": do, "at": time.monotonic()}
+        return str(question)
+
+    def answer_pending(self, reply: str) -> Optional[str]:
+        """The result of answering the last click question, or None if `reply` isn't an answer.
+        Either way the question is closed."""
+        pending, self.pending_click = self.pending_click, None
+        if pending is None or time.monotonic() - pending["at"] > self._PENDING_SECONDS:
+            return None
+        asked, target, do = pending["ask"], pending["target"], pending["do"]
+        confirm = asked.kind == "confirm"
+        choice = _parse_choice(reply, len(asked.options), confirm)
+        if choice is None:
+            return None
+        if choice < 0:
+            title = _get_focused_window_title() if confirm else None
+            if title and _target_memory.forget(title, target):
+                return "Okay, I won't click it, and I've forgotten it."
+            return "Okay, not clicking anything."
+
+        # Look again: only act if the same question would still be asked about the same things.
+        _, now = resolve_target(target)
+        if not (isinstance(now, AskUser) and now.kind == asked.kind
+                and [(m[2], t) for m, t in now.options] == [(m[2], t) for m, t in asked.options]):
+            return "The screen changed since I asked, so I haven't clicked anything. Please say it again."
+        match = now.options[choice][0]
+        if do["action"] == "type":
+            result = self._type_at(match, do["text"])
+        else:
+            result = self._press(target, match, do["double"], do["right"])
+        if confirm and result.startswith(("Clicked \"", "Typed into \"")):
+            title = _get_focused_window_title()
+            if title:
+                _target_memory.set_proven(title, target, True)
+        return result
 
     def type_text(self, target_description: str, text: str) -> str:
         if not _load_pywinauto():
             return "Cursor control isn't available on this system (pywinauto/UI Automation required)."
 
         match, reason = resolve_target(target_description)
+        if isinstance(reason, AskUser):
+            return self._ask(reason, target_description, {"action": "type", "text": text})
         if match is None:
             if reason:
                 return f"Couldn't look for \"{target_description}\": {reason}"
             return f"Couldn't confidently find \"{target_description}\" on screen -- not typing anything."
 
+        return self._type_at(match, text)
+
+    def _type_at(self, match, text: str) -> str:
         x, y, matched_name = match
         try:
             from pywinauto.mouse import click as mouse_click
@@ -1095,8 +1341,9 @@ class AppController:
         window_title = _get_focused_window_title()
         if not window_title:
             return "Couldn't tell which window this is for -- not teaching anything."
-        _target_memory.remember(window_title, target_description, identity)
-        return f"Got it -- I'll remember \"{identity['name']}\" as \"{target_description}\" in {window_title}."
+        _target_memory.remember(window_title, target_description, dict(identity, proven=False))
+        return (f"Got it -- I'll remember \"{identity['name']}\" as \"{target_description}\" in {window_title}. "
+                "I'll check with you the first time I use it.")
 
     def teach_from_next_click(self, target_description: str, timeout_seconds: float = 15.0) -> str:
         """
@@ -1203,6 +1450,9 @@ class AppController:
         matched_name = "the focused field"
         if target_description:
             match, reason = resolve_target(target_description)
+            if isinstance(reason, AskUser):
+                return (f"I'm not sure which \"{target_description}\" you mean -- click it first or name it more "
+                        "exactly; dictation wasn't started.")
             if match is None:
                 if reason:
                     return f"Couldn't look for \"{target_description}\": {reason}"
