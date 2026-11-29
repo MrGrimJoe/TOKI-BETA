@@ -209,6 +209,23 @@ def _ensure_quoted_placeholders(template: str) -> str:
     return "".join(result)
 
 
+# Messages the local model (if installed) may answer. Everything else that misses the graph goes to web search.
+_SMALL_TALK_RE = re.compile(
+    r"^\s*(?:hey\s+|hi\s+|hello\s+)?(?:toki[,!]?\s*)?(?:hi|hey|hello|yo|sup|thanks|thank you|thx|good (?:morning|afternoon|evening|night)|"
+    r"who are you|what are you|what(?:'s| is) your name|how are you|how(?:'s| is) it going|what can you do|"
+    r"tell me a joke|say something|are you there|you there|nice|cool|great|ok(?:ay)?|lol|bye|goodbye)\b[\s!?.,]*(?:toki)?[\s!?.,]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_small_talk(text: str) -> bool:
+    return bool(_SMALL_TALK_RE.match(text or ""))
+
+
+_PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
+_PS_DOUBLE_QUOTES = ('"', "\u201c", "\u201d", "\u201e")
+
+
 def _escape_ps_slot(value: Any) -> Any:
     """Doubles any single quote in a slot value before it goes into a
     PowerShell single-quoted string literal ('...') -- PowerShell's own
@@ -269,7 +286,16 @@ def _escape_ps_slot(value: Any) -> Any:
         return value
     value = value.replace("`", "``")
     value = value.replace("$", "`$")
-    value = value.replace("'", "''")
+    # PowerShell's tokenizer treats U+2018/2019/201A/201B as single quotes and U+201C/201D/201E as double
+    # quotes, so each one ends a quoted literal exactly like the ASCII character does; doubling is the
+    # escape in both quote families.
+    for q in _PS_SINGLE_QUOTES:
+        value = value.replace(q, q + q)
+    # Double-quote characters (ASCII and curly) end a double-quoted region such as /D "{message}" or
+    # find "{search_text}". Backtick-escaping them is the in-string escape there; inside single quotes the
+    # backtick is literal, so the value only gains a cosmetic character, the same accepted trade-off as '$'.
+    for q in _PS_DOUBLE_QUOTES:
+        value = value.replace(q, "`" + q)
     return value
 
 
@@ -2629,12 +2655,26 @@ class WindowsAIAssistant:
             # candidate (if any) is still logged into vocab_staging.jsonl
             # so the 👍/👎 vocabulary-learning loop doesn't lose data, it
             # just no longer interrupts the user with a guess about it.
-            llm_result = self.router.classify(
-                user_prompt, history=self.history,
-                extra_context=self.conversation_memory.get_recent_topic_context(),
-            )
+            # Web search is the default for anything the graph cannot answer. The local model is optional: it is
+            # only asked about small talk, and only when Ollama is actually there; no model, an error or a
+            # timeout all drop straight to the search path below.
+            if _is_small_talk(user_prompt):
+                llm_result = self.router.classify(
+                    user_prompt, history=self.history,
+                    extra_context=self.conversation_memory.get_recent_topic_context(),
+                )
+            else:
+                llm_result = {"error": "web search is the default fallback"}
             if "error" not in llm_result:
                 classification = llm_result
+                # The model may only ever TALK about an irreversible command, never order one on a question's
+                # behalf: a risky pick for a question / how-to is downgraded to plain chat.
+                try:
+                    from toki_kg.bridge import RISKY_INTENTS as _RISKY, not_an_order as _not_an_order
+                    if classification.get("intent") in _RISKY and _not_an_order(user_prompt):
+                        classification = {"intent": "CHAT"}
+                except Exception:
+                    pass
             else:
                 ask_result = (
                     self.graph_router.classify_or_ask(user_prompt)

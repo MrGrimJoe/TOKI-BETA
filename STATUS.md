@@ -1,5 +1,37 @@
 # TOKI — current status
 
+## BETA 0.3.71 — heavy-testing pass: PowerShell quote injection closed, questions are not orders, web search is the default fallback
+
+Version 0.3.70 -> 0.3.71 (`VERSION`). Found by driving the live orchestrator with `RunningCommand` mocked (so the exact PowerShell text is visible), executing the generated
+commands in real PowerShell 7.4, and sweeping all 1,160 library commands x 15 injection payloads (22,290 builds, parsed with PowerShell's own AST parser).
+
+**Fixed**
+* **Command injection through curly quotes** (`orchestrator._escape_ps_slot`): only the ASCII `'` was doubled, but PowerShell also treats U+2018/2019/201A/201B as
+  single quotes, so `make a folder called x’; <payload> #` (also rename, copy, move) ran the payload. All four are doubled now. Confirmed in real PowerShell before and after.
+* **Double-quote breakout** in the three auto-runnable library commands that put a value inside `"..."` (`find`, `findstr`, `eventcreate`): `"` and U+201C/201D/201E are
+  backtick-escaped. The 22,290-case sweep now finds 0 injections (it found 3 commands before; `New-Item`/`ni` are excluded as false positives, they ARE New-Item).
+* **A question is not an order** (`toki_kg/bridge.py: not_an_order`, `RISKY_INTENTS`): "is the recycle bin empty", "how full is my recycle bin", "how do I kill a process",
+  "what does it mean to kill a process", "i need to learn how to kill a process" no longer run `Clear-RecycleBin -Force` / `Stop-Process -Force`. The gate applies to toki_kg's own
+  dispatch, to the legacy router that answers when toki_kg misses (this was the leak: toki_kg said ask/miss, the legacy router then dispatched), to the library tier (a question
+  never becomes a "which command did you mean?" prompt) and to the model's output.
+* **Delay phrasings** (`extractor.find_time_expression`): "after 10 minutes", "10 minutes from now", "5 mins later", "in half an hour", "in 1h" schedule; they used to run at once
+  ("lock pc after 10 minutes" locked immediately).
+* **Process names** (`extractor._clean_process_name`): "kill a process" / "the app" ask which process instead of `Stop-Process -Name 'a'`; "kill all chrome windows" -> `chrome`;
+  "end task chrome" -> `chrome`.
+* **Rename to a path** ("rename a.txt to C:\\Windows\\x") asks for a plain name (PowerShell refuses a path in `-NewName` anyway).
+
+**Changed behaviour:** a message nothing can answer goes to **web search**. The local model is optional and is only asked about small talk (`_is_small_talk`); with no Ollama,
+an error, or a timeout, small talk falls through to search as well. Three `test_orchestrator.py` tests that asserted "the model is called on every graph miss" now use small-talk prompts.
+
+**Verified safe (no change needed):** archive extraction rejects zip-slip and tar-slip before writing anything; 164 fuzz inputs (100k-char strings, NUL, RTL, emoji, 500-deep chains)
+raised 0 exceptions, slowest 1.4 s; a path-sandbox fuzz over 297 file-op prompts found no path outside `D:\` / Desktop that PowerShell would accept.
+
+**Known, not fixed:** `stop the print spooler service` previews `Stop-Service -Name 'print spooler'` (a display name; `-Name` wants `Spooler`), unconfirmed on Windows; reserved device names (`con`, `aux`)
+are accepted by the orchestrator (toki_kg's planner rejects them, the orchestrator does not use the planner yet); no zip-bomb size limit in `extract`; "log off", "sign out", "shut down my pc" have no
+intent and now web-search. `tools/eval_fallback_llm.py` measures a candidate model's stop/act behaviour (needs a running Ollama; not run here). Still no live-Windows pass.
+
+Tests: `tests/test_heavy_testing_findings.py` (78 tests). Full suite: 2034 passed, 68 skipped, 20 xfailed, the same 4 environmental failures as 0.3.70.
+
 ## BETA 0.3.70 — toki_kg router + 1,160-command library resolver are now the default; CI; docs refreshed; test-suite hygiene
 
 Version 0.3.69 -> 0.3.70 (`VERSION`). This entry is the summary; "toki_kg round 6" below has the detailed notes of the routing/extraction work, and

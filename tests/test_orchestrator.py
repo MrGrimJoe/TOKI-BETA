@@ -327,8 +327,10 @@ class TestCannedGreetingSkipsBothLlmCalls:
         try:
             with patch.object(assistant.router, "classify", return_value={"intent": "CHAT"}) as mock_classify:
                 assistant.process_request(
-                    "hey who made you", on_output=lambda l: None, on_done=lambda c: None,
+                    "hey who are you", on_output=lambda l: None, on_done=lambda c: None,
                 )
+            # BETA 0.3.71: the model is only consulted for small talk (web search is the default miss fallback);
+            # "hey who are you" is small talk with real content after the greeting word, so it still gets one call.
             mock_classify.assert_called_once()
         finally:
             assistant.shutdown()
@@ -1296,7 +1298,7 @@ class TestConversationMemoryWiring:
                  patch.object(a.router, "classify",
                                return_value={"error": "Can't reach Ollama"}) as mock_classify:
                 a._process_single_request(
-                    "can you sort that out", on_output=lambda l: None, on_done=lambda c: None,
+                    "tell me a joke", on_output=lambda l: None, on_done=lambda c: None,
                 )
                 assert mock_classify.called
                 _, kwargs = mock_classify.call_args
@@ -1314,7 +1316,7 @@ class TestConversationMemoryWiring:
                  patch.object(a.router, "classify",
                                return_value={"error": "Can't reach Ollama"}) as mock_classify:
                 a._process_single_request(
-                    "search the web for cats", on_output=lambda l: None, on_done=lambda c: None,
+                    "tell me a joke", on_output=lambda l: None, on_done=lambda c: None,
                 )
                 assert mock_classify.called
                 _, kwargs = mock_classify.call_args

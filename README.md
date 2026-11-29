@@ -1,4 +1,4 @@
-# TOKI BETA 0.3.70
+# TOKI BETA 0.3.71
 
 A local-first desktop assistant for Windows. Type or speak a request, and TOKI maps it to a known command and runs it.
 
@@ -41,7 +41,7 @@ Optional:
 
 | Install | Needed for |
 |---|---|
-| [Ollama](https://ollama.com/) with `ollama pull phi4-mini` | Fallback for requests the routers can't resolve |
+| [Ollama](https://ollama.com/) with `ollama pull phi4-mini` | Optional. Small talk only ("hi", "who are you"); everything else the routers can't resolve goes to web search |
 | `pip install "qrcode[pil]" pyzbar` | Making and scanning QR codes |
 | `ffmpeg` on PATH | Audio and video conversion, some video downloads |
 | `pandoc` on PATH | Document conversion |
@@ -82,6 +82,7 @@ Voice input is English only. Speech is transcribed on your machine; the speech m
 **Read this before using TOKI on files you care about.**
 
 - **Built-in commands run immediately.** This includes delete (to the Recycle Bin), killing a process and emptying the Recycle Bin.
+- **Questions are not orders.** "How do I kill a process", "is the recycle bin empty" and similar questions about delete, kill, lock or emptying the Recycle Bin do nothing; say it as an order ("kill chrome") to run it. "After 10 minutes", "10 minutes from now", "in half an hour" and "in 1h" schedule the command.
 - **Don't rely on "when" or "if" requests.** Some ignore the condition: "when the battery is low, lock my pc" locks the PC straight away.
 - **Risky library commands ask first.** A `caution` or `destructive` command with up to two variables shows the exact command. Reply `yes` or click the mark to run it; any other message cancels it.
 - **Complex library commands don't auto-run.** Commands with three or more variables are never run automatically.
@@ -100,7 +101,7 @@ your message
   -> run                   PowerShell, a Python tool, or UI Automation
 ```
 
-Routing is local. Ollama, running on your own machine, is only a fallback.
+Routing is local. When nothing matches, TOKI opens a web search. Ollama, if it is running on your machine, is only asked about small talk; with no model, small talk searches the web too.
 
 ### Network use
 

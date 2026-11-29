@@ -58,9 +58,19 @@ from typing import Callable, Dict, List, Optional, Tuple
 # both sides plus the required unit word right after keep this from
 # matching stray "a"/"an" elsewhere in a sentence.
 _RELATIVE_TIME_RE = re.compile(
-    r"\b(?:in|for)\s+(\d+|a|an)\s*(second|sec|minute|min|hour|hr)s?\b",
+    r"\b(?:in|for|after)\s+(\d+|a|an)\s*(second|sec|minute|min|hour|hr)s?\b",
     re.IGNORECASE,
 )
+# "10 minutes from now" / "5 mins later": the duration trails with no preposition in front of it.
+_TRAILING_TIME_RE = re.compile(
+    r"\b(\d+|a|an)\s*(second|sec|minute|min|hour|hr)s?\s+(?:from\s+now|later)\b",
+    re.IGNORECASE,
+)
+# "in 1h" / "after 30m" / "in 45s": digit glued to a one-letter unit.
+_SHORT_UNIT_RE = re.compile(r"\b(?:in|after)\s+(\d+)\s?(h|m|s)\b", re.IGNORECASE)
+_SHORT_UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1}
+# "in half an hour" / "after half hour"
+_HALF_HOUR_RE = re.compile(r"\b(?:in|for|after)\s+half\s+(?:an?\s+)?hour\b", re.IGNORECASE)
 _ABSOLUTE_TIME_RE = re.compile(
     r"\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",
     re.IGNORECASE,
@@ -99,6 +109,30 @@ def _parse_amount(raw: str) -> int:
     return int(raw)
 
 
+
+_PROC_LEAD = {"a", "an", "the", "all", "every", "any", "my", "this", "that", "these", "those", "of", "some", "your"}
+_PROC_TRAIL = {"window", "windows", "tab", "tabs", "instance", "instances", "process", "processes", "app", "apps",
+               "application", "applications", "program", "programs", "task", "tasks"}
+_PROC_NOISE = {"process", "processes", "app", "apps", "application", "applications", "program", "programs", "it",
+               "this", "that", "them", "everything", "all", "task", "tasks", "window", "windows", "tab", "tabs", "one",
+               "thing", "things", "stuff", "something", "anything", "a", "an", "the", "any", "some", "my"}
+
+
+def _clean_process_name(raw: str) -> Optional[str]:
+    """'a process' -> None, 'the app' -> None, 'all chrome windows' -> 'chrome', 'a zombie' -> 'zombie'.
+    Words that only describe the KIND of thing (process, app, window...) are never a process name; returning None
+    makes the caller ask which process, instead of running Stop-Process -Force on the article 'a'."""
+    words = (raw or "").strip().strip("'\"").split()
+    while words and words[0].lower() in _PROC_LEAD:
+        words.pop(0)
+    while words and words[-1].lower() in _PROC_TRAIL:
+        words.pop()
+    name = " ".join(words).strip()
+    if not name or name.lower() in _PROC_NOISE:
+        return None
+    return name
+
+
 def find_time_expression(text: str) -> Optional[Tuple[float, str, str]]:
     """Looks for a relative or absolute time expression anywhere in text.
 
@@ -123,6 +157,23 @@ def find_time_expression(text: str) -> Optional[Tuple[float, str, str]]:
         remainder = (text[:m.start()] + text[m.end():]).strip()
         remainder = re.sub(r"\s{2,}", " ", remainder).strip(" ,.")
         return delay, m.group(0), remainder
+
+    m = _TRAILING_TIME_RE.search(text)
+    if m:
+        delay = _parse_amount(m.group(1)) * _UNIT_SECONDS[m.group(2).lower()]
+        remainder = re.sub(r"\s{2,}", " ", (text[:m.start()] + text[m.end():]).strip()).strip(" ,.")
+        return delay, m.group(0), remainder
+
+    m = _SHORT_UNIT_RE.search(text)
+    if m:
+        delay = int(m.group(1)) * _SHORT_UNIT_SECONDS[m.group(2).lower()]
+        remainder = re.sub(r"\s{2,}", " ", (text[:m.start()] + text[m.end():]).strip()).strip(" ,.")
+        return delay, m.group(0), remainder
+
+    m = _HALF_HOUR_RE.search(text)
+    if m:
+        remainder = re.sub(r"\s{2,}", " ", (text[:m.start()] + text[m.end():]).strip()).strip(" ,.")
+        return 1800, m.group(0), remainder
 
     m = _BARE_DURATION_BEFORE_TIMER_RE.search(text)
     if m:
@@ -2529,6 +2580,9 @@ def extract_slots(intent: str, user_text: str, wcl_variables: Optional[List[str]
             return None
         path = resolve_path(m.group(1).strip().strip("'\""), _default_root_for(text))
         new_name = m.group(2).strip().strip("'\"")
+        # Rename-Item -NewName takes a NAME; a path in it fails ("represents a path or device name"), so ask instead.
+        if re.search(r"[\\/:]", new_name):
+            return None
         return {"path": path, "new_name": new_name} if path and new_name else None
 
     if intent in ("MOVE_ITEM", "COPY_ITEM"):
@@ -2553,10 +2607,10 @@ def extract_slots(intent: str, user_text: str, wcl_variables: Optional[List[str]
         # one of this intent's OWN trigger words (kill/stop/close/end) so
         # nothing was stripping it. Confirmed directly, same class of bug
         # fixed below for FIND_PROCESS/WAIT_FOR_PROCESS/FIND_SERVICE.
-        m = re.search(r"(?:kill|stop|close|end)\s+(?:the\s+)?(?:process\s+)?(.+?)(?:\s+process)?$", text, re.IGNORECASE)
+        m = re.search(r"(?:kill|stop|close|end)\s+(?:the\s+)?(?:process\s+|task\s+)?(.+?)(?:\s+process)?$", text, re.IGNORECASE)
         if not m:
             return None
-        proc = m.group(1).strip().strip("'\"")
+        proc = _clean_process_name(m.group(1))
         return {"process": _strip_exe_extension(proc)} if proc else None
 
     if intent == "GET_WEATHER":
@@ -3006,7 +3060,8 @@ def resolve_missing_slot(intent: str, original_text: str, answer: str, wcl_varia
         return {"root": _default_root_for(original_text), "query": answer}
 
     if intent == "KILL_PROCESS":
-        return {"process": _strip_exe_extension(answer)}
+        proc = _clean_process_name(answer)
+        return {"process": _strip_exe_extension(proc)} if proc else None
 
     if intent == "SEARCH_WEB":
         return {"query": answer}
@@ -3031,6 +3086,8 @@ def resolve_missing_slot(intent: str, original_text: str, answer: str, wcl_varia
         second = m.group(2).strip().strip("'\"")
         if intent == "RENAME_ITEM":
             path = resolve_path(first, _default_root_for(original_text))
+            if re.search(r"[\\/:]", second or ""):
+                return None
             return {"path": path, "new_name": second} if path and second else None
         src = resolve_path(first, _default_root_for(original_text))
         dest = resolve_path(second, _default_root_for(original_text))

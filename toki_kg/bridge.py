@@ -25,12 +25,48 @@ import re
 from .engine import Interpreter
 from . import slot_schema as sc
 from .slots import fill, parse
+from .text import extract as _text_features
 from .graph import KnowledgeGraph
 from .build import build_base_graph
 from .user import UserModel
 
 MODES = ("legacy", "shadow", "kg")
 DEFAULT_MODE = "kg"          # what the app uses unless TOKI_ROUTER / TOKI_WCL say otherwise
+
+
+# ---------------------------------------------------------------------------------------------------------
+# "a question is not an order" gate for the commands that cannot be taken back
+# ---------------------------------------------------------------------------------------------------------
+# These four run immediately (no confirmation step), so a message that merely ASKS about them -- "how do I kill a
+# process", "is the recycle bin empty" -- must never reach the dispatcher, from toki_kg or from the legacy router
+# that answers when toki_kg misses.
+RISKY_INTENTS = frozenset({"DELETE_ITEM", "KILL_PROCESS", "EMPTY_RECYCLE_BIN", "LOCK_WORKSTATION"})
+_INFO_LEAD = frozenset({"is", "are", "does", "do", "did", "was", "were", "has", "have", "what", "whats", "which", "who",
+                        "whos", "how", "hows", "when", "where", "wheres", "why"})
+_LEARN_RE = re.compile(r"\b(learn|understand|know|figure out|find out|explain|teach|wonder|curious)\b.*\bhow\b", re.I)
+
+
+def not_an_order(text: str) -> Optional[str]:
+    """Why `text` talks ABOUT a risky action instead of ordering it (None when it reads as an order)."""
+    try:
+        f = _text_features(text)
+    except Exception:
+        return None
+    first = f.tokens[0] if f.tokens else ""
+    if f.howto or _LEARN_RE.search(text):
+        return "how-to"
+    if f.deliberative or f.definitional:
+        return "question"
+    if first in _INFO_LEAD or text.strip().endswith("?"):
+        return "question"
+    if f.declarative:
+        return "statement"
+    return None
+
+
+def _not_an_order_question(reason: str) -> str:
+    return ("That sounds like a " + reason + ", not an order, so I haven't done anything. "
+            "If you do want me to act, say it plainly (for example: delete report.txt).")
 
 
 class KgRouter:
@@ -77,6 +113,8 @@ class KgRouter:
         return x["status"] in ("RESOLVED", "AMBIGUOUS") and x.get("tier") == 1
 
     def _dispatches(self, r, text: str) -> bool:
+        if r.status == "dispatch" and r.intent in RISKY_INTENTS and not_an_order(text):
+            return False
         return r.status == "dispatch" and self._ok(r.intent) and not self._library_owns(text, r)
 
     def classify(self, user_prompt: str) -> Optional[Dict[str, Any]]:
@@ -89,6 +127,8 @@ class KgRouter:
         r = self.it.interpret(text)
         if self._dispatches(r, text):
             return {"intent": r.intent}
+        if r.status == "dispatch" and r.intent in RISKY_INTENTS and not_an_order(text):
+            return {"ask": _not_an_order_question(not_an_order(text)), "unknown_words": r.unknown_words, "blocked": True}
         if r.status == "ask":
             return {"ask": r.question, "unknown_words": r.unknown_words}
         return {"ask": "I didn't catch that -- can you rephrase?", "unknown_words": r.unknown_words}
@@ -157,16 +197,24 @@ class KgFirstRouter:
                 return r
         except Exception:
             pass
-        return self.legacy.classify(user_prompt)
+        r = self.legacy.classify(user_prompt)
+        if r and r.get("intent") in RISKY_INTENTS and not_an_order(user_prompt):
+            return None
+        return r
 
     def classify_or_ask(self, user_prompt: str):
         try:
             r = self.kg.classify_or_ask(user_prompt)
             if "intent" in r:
                 return r
+            if r.get("blocked"):
+                return r
         except Exception:
             pass
-        return self.legacy.classify_or_ask(user_prompt)
+        r = self.legacy.classify_or_ask(user_prompt)
+        if r.get("intent") in RISKY_INTENTS and not_an_order(user_prompt):
+            return {"ask": _not_an_order_question(not_an_order(user_prompt)), "unknown_words": [], "blocked": True}
+        return r
 
     def close(self) -> None:
         self.legacy.close()
@@ -249,15 +297,31 @@ class WclKgFirst:
         self.legacy, self.kg = legacy, kg
         self.conn = kg.conn
 
+    @staticmethod
+    def _gated(query: str, r):
+        """A question or how-to about a library command that is not plainly safe must not become a
+        "which command did you mean?" prompt (or a confirmation preview) for that command."""
+        if not isinstance(r, dict) or r.get("status") not in ("RESOLVED", "AMBIGUOUS"):
+            return r
+        levels = [r.get("danger_level")]
+        for c in (r.get("candidates") or []):
+            if isinstance(c, dict):
+                levels.append(c.get("danger_level"))
+            elif isinstance(c, (tuple, list)) and len(c) > 2:      # (name, syntax, danger_level)
+                levels.append(c[2])
+        if any(lv and lv != "safe" for lv in levels) and not_an_order(query):
+            return {"status": "UNRESOLVED", "tier": None, "loose_candidates": []}
+        return r
+
     def resolve(self, query: str):
         try:
             r = self.kg.resolve(query)
             if r.get("status") != "UNRESOLVED" or self.legacy is None:
-                return r
+                return self._gated(query, r)
         except Exception:
             if self.legacy is None:
                 return {"status": "UNRESOLVED", "tier": None, "loose_candidates": []}
-        return self.legacy.resolve(query)
+        return self._gated(query, self.legacy.resolve(query))
 
     def close(self) -> None:
         self.kg.close()

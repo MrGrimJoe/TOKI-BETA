@@ -20,7 +20,7 @@ On Windows the same commands work without `QT_QPA_PLATFORM`; the `requires_windo
 
 ## What a run looks like on a Linux machine
 
-`4 failed, 1956 passed, 68 skipped, 20 xfailed` (BETA 0.3.70, pytest 9, Python 3.12, PyQt6 offscreen, kuzu and yt-dlp installed). The 4 failures
+`4 failed, 2034 passed, 68 skipped, 20 xfailed` (BETA 0.3.71, pytest 9, Python 3.12, PyQt6 offscreen, kuzu and yt-dlp installed). The 4 failures
 are environmental: a LaTeX/pandoc PDF render and three tests that run real PowerShell. They are listed in `tests/ci_known_failures.txt`; CI fails
 only on a failure that is **not** listed there, and when the run looks truncated (fewer than 1,900 tests, no summary line, no junit file;
 `.github/scripts/check_failures.py`). CI also tells you when a listed test now passes. Remove a line when you fix the test; never add one to hide
