@@ -45,7 +45,7 @@ jobs:
         env:
           TOKI_CORPORA: ${{ runner.temp }}/corpora
         run: |
-          python -m pytest tests/test_toki_kg*.py -q -p no:cacheprovider -rs --hypothesis-seed=0 | tee toki_out.txt
+          python -m pytest $(ls tests/test_toki_kg*.py | grep -v '_app\.py$') -q -p no:cacheprovider -rs --hypothesis-seed=0 | tee toki_out.txt
           if grep -q "^SKIPPED" toki_out.txt; then echo "a toki_kg test was skipped"; exit 1; fi
 
   # Gating. The whole existing suite, so a toki_kg change cannot quietly break the app. Some tests need a real
@@ -98,4 +98,5 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-ci.txt
       - run: pip install -r requirements-ci.txt
-      - run: python -m pytest tests/test_toki_kg*.py -q -p no:cacheprovider --hypothesis-seed=0
+      - shell: bash
+        run: python -m pytest tests/test_toki_kg*.py -q -p no:cacheprovider --hypothesis-seed=0
