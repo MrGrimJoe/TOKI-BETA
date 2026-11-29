@@ -29,6 +29,9 @@ on:
       - tools/ci_*.py
       - tools/ci_apps.json
       - tools/eval_capture_robustness.py
+      - tools/clicktest.py
+      - tools/general_matcher.py
+      - clicktest.cmd
       - tests/e2e_windows/**
       - .github/workflows/real-apps.yml
 
@@ -96,6 +99,12 @@ jobs:
         if: always()
         shell: pwsh
         run: python tools/eval_capture_robustness.py captures --out captures/eval.json --md captures/eval.md
+
+      # The same command used locally, run on the trees captured above.
+      - name: clicktest command
+        if: always()
+        shell: cmd
+        run: clicktest.cmd run --data captures
 
       # Best effort: a failure is a finding to read (it prints the element names it saw), not a red build.
       - name: end-to-end real click/type (best effort)

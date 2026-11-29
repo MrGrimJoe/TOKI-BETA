@@ -25,3 +25,16 @@ wrong Chocolatey package name or install path; `no_window` lists the window titl
 - Runner images are Windows Server: some consumer apps (Store apps, parts of Settings) may be missing or look different.
 - Informational for now: no baseline exists, so nothing fails on a low score. Once a baseline is recorded,
   `eval_capture_robustness.py --max-wrong-rate` can gate it.
+
+## Testing on your own apps: `clicktest`
+
+```powershell
+.\clicktest add     # type what you would say, then hover over the target (don't click)
+.\clicktest         # replay every saved phrase and print the result
+```
+
+Phrases collect in `uia_captures/labels.jsonl`; each distinct screen is saved once, and nothing is recorded
+unless you add a phrase. `history.log` keeps one line per run. The folder is ignored by git: the screens hold
+on-screen text, so read them before sharing. `--skip-app outlook.exe` never records that app.
+
+The report also shows `tools/general_matcher.py`, an experimental fallback that TOKI itself does not use yet.
