@@ -23,8 +23,11 @@ eng.correct("No, I meant focus")                           # or eng.correct(node
 ```
 Driver contract: `observe() -> raw dict | None`, `perform(action, node, payload) -> bool`; actions: invoke, select, toggle, expand, click, set_text, close_window.
 
-## Behaviour guarantees (tested)
-Ambiguity → asks, not guesses · unexpected dialogs → `needs_user` · destructive-looking targets → `needs_confirmation` ·
+## Behaviour guarantees (tested on fixtures)
+"close" closes the window only when the window (or nothing) is named, and asks it at most once; "close the sidebar/tab"
+only presses a Close belonging to that thing · related words (sleep/power, store/save) are not synonyms ·
+Ambiguity → asks, not guesses · unexpected dialogs → `needs_user` · destructive-looking targets, including ones reached
+on the way to another page → `needs_confirmation` ·
 no match → reports, does nothing · silent Invoke failure → retries with click · corrections persist across restarts,
 are validated against the preserved observation, start provisional (exact phrase only), become verified after 2 corrections or 1 + 2 successes,
 and are bounded (500 aliases/app).

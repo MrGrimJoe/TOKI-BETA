@@ -1,4 +1,7 @@
-"""One-action-at-a-time navigation loop: parse -> observe -> rank -> act -> verify -> repeat."""
+"""One-action-at-a-time navigation loop: parse -> observe -> rank -> act -> verify -> repeat.
+
+Closing is deliberately narrow: the whole window is closed only when the user named it (or nothing), at most once;
+naming anything else ("the tab", "the sidebar") only ever presses a Close control that belongs to that thing."""
 from __future__ import annotations
 import re, time, uuid
 from dataclasses import dataclass, field
@@ -8,6 +11,15 @@ from .memory import Memory
 from .uia import Normalizer, Tree
 
 DESTRUCTIVE = re.compile(r"\b(delete|remove|erase|format|uninstall|reset|discard|don'?t save|wipe|clear all)\b", re.I)
+# words in a close request that can still mean "the whole window"
+WINDOW_WORDS = {"window", "app", "application", "program", "current", "active", "whole", "entire", "title", "bar", "close"}
+DIALOG_WORDS = {"dialog", "dialogue", "box", "prompt", "message", "notification"}
+
+
+def _needs_ok(name: str, instruction: str) -> bool:
+    """True when `name` looks destructive and the instruction didn't use that same destructive word."""
+    said = {m.lower().replace("'", "") for m in DESTRUCTIVE.findall(instruction)}
+    return any(m.lower().replace("'", "") not in said for m in DESTRUCTIVE.findall(name))
 
 
 @dataclass
@@ -67,6 +79,26 @@ class Engine:
                     return n
         return None
 
+    def _close_target(self, tree: Tree, inst):
+        """The words naming something other than this window; empty means the window itself."""
+        title = re.split(r"\s[-\u2013\u2014]\s", tree.window)[-1]
+        own = set(lang.canon_tokens(title)) | set(lang.canon_tokens(re.sub(r"\.exe$", "", self.app, flags=re.I)))
+        return [t for t in inst.target + inst.scope if t not in WINDOW_WORDS and t not in own]
+
+    @staticmethod
+    def _closes(tree: Tree, node, named):
+        """Is pressing this Close control what was asked for?"""
+        chain = [node] + [a for a in tree.ancestors(node, 3) if a.parent >= 0]   # the window's own title doesn't count
+        words = {t for n in chain for t in (*n.toks, *n.atoks)}
+        if named:
+            required = set([t for t in named if t not in lang.GENERIC] or named)
+            if tree.modal_root is not None and required <= DIALOG_WORDS:
+                return True
+            return required <= words
+        if tree.modal_root is not None:
+            return True
+        return "title" in words or any(n.ctype == "TitleBar" for n in chain)
+
     @staticmethod
     def _search_box(tree: Tree, tried):
         for n in tree.nodes:
@@ -100,6 +132,7 @@ class Engine:
             return res
         mem_hits = self.mem.lookup(self.app, inst.phrase_key) if inst.phrase_key else {}
         tried, searched = set(), set()
+        close_sent = False                            # the window has been told to close: never tell it twice
         for step in range(self.max_steps):
             raw, tree = self._observe()
             if tree is None:                          # window gone
@@ -110,16 +143,26 @@ class Engine:
                 break
 
             # ---- completion checks --------------------------------------------------
+            if close_sent:
+                if tree.modal_root is not None:
+                    self._blocked_by_dialog(res, tree)
+                    self._record(run_id, inst, tree, raw, None, 0, "blocked", "dialog")
+                else:
+                    res.status, res.message = "failed", "asked the window to close, but it is still open"
+                break
             if inst.intent == "navigate" and step > 0 and self._page_reached(tree, inst):
                 res.status, res.message = "done", f"reached '{self._page_reached(tree, inst).name}' page"
                 break
 
             # ---- intent specific candidate generation ---------------------------------------
             eff = inst
+            named = []
             if inst.intent == "close":
-                non_gen = [t for t in inst.target if t not in lang.GENERIC and t != "close"]
-                eff = lang.Instruction(inst.raw, "close", ["close"], "close", scope=inst.scope or ["title", "bar"])  # default: the window's own title-bar Close
-            cands = match.rank(tree, eff, mem_hits, exclude=tried)
+                named = self._close_target(tree, inst)
+                eff = lang.Instruction(inst.raw, "close", ["close"], "close", scope=named or ["title", "bar"])
+            cands = match.rank(tree, eff, mem_hits, exclude=tried, limit=50 if inst.intent == "close" else 5)
+            if inst.intent == "close":
+                cands = [c for c in cands if c.why == "memory" or self._closes(tree, c.node, named)]
             if inst.intent == "type":
                 cands = match.rank(tree, eff, mem_hits, exclude=tried) if inst.target else \
                     [c for c in match.rank(tree, lang.Instruction("", "type", ["editor", "text"]), None) ] or \
@@ -128,17 +171,24 @@ class Engine:
 
             # ---- unexpected dialog guard -------------------------------------------------------------
             if tree.modal_root is not None and (top is None or top.score < ACCEPT):
-                buttons = [n.name for n in tree.nodes if n.ctype == "Button" and tree.in_modal(n) and n.visible]
-                res.status, res.alternatives = "needs_user", buttons
-                res.message = f"blocked by dialog '{tree.nodes[tree.modal_root].name}': choose one of {buttons}"
+                self._blocked_by_dialog(res, tree)
                 self._record(run_id, inst, tree, raw, None, 0, "blocked", "dialog")
                 break
 
             # ---- fallback: close window / search box -----------------------------------------------------------
             if inst.intent == "close" and (top is None or top.score < ACCEPT):
+                if named:
+                    res.status = "no_match"
+                    res.message = f"found no Close control for '{' '.join(named)}', so nothing was closed"
+                    self._record(run_id, inst, tree, raw, None, 0, "none", "low-confidence")
+                    break
                 ok = self.driver.perform("close_window", tree.nodes[0])
                 self._record(run_id, inst, tree, raw, tree.nodes[0], 1.0, "close_window", "fallback")
                 res.steps.append({"step": step, "action": "close_window", "target": tree.nodes[0].name, "verified": ok})
+                if not ok:
+                    res.status, res.message = "failed", "could not close the window"
+                    break
+                close_sent = True
                 continue
             # ---- hop: target not on this page; follow a navigation item that names it ----------------
             if (top is None or top.score < ACCEPT) and inst.intent in ("set_state", "select", "click", "activate"):
@@ -146,6 +196,10 @@ class Engine:
                 nav = [c for c in nav if c.node.toggle is None and c.node.ctype != "Edit"]
                 if nav and nav[0].score >= ACCEPT and not match.is_ambiguous(nav):
                     hn = nav[0].node
+                    if _needs_ok(hn.name, inst.raw) and not confirm_destructive:
+                        res.status, res.message = "needs_confirmation", f"'{hn.name}' looks destructive"
+                        self._record(run_id, inst, tree, raw, hn, nav[0].score, "none", "destructive")
+                        break
                     act = self._action_for(lang.Instruction("", "navigate"), hn)
                     self._record(run_id, inst, tree, raw, hn, nav[0].score, act, "hop")
                     self.driver.perform(act, hn)
@@ -177,7 +231,7 @@ class Engine:
                 break
 
             node = top.node
-            if DESTRUCTIVE.search(node.name) and not DESTRUCTIVE.search(inst.raw) and not confirm_destructive:
+            if _needs_ok(node.name, inst.raw) and not confirm_destructive:
                 res.status, res.message = "needs_confirmation", f"'{node.name}' looks destructive"
                 self._record(run_id, inst, tree, raw, node, top.score, "none", "destructive")
                 break
@@ -203,10 +257,21 @@ class Engine:
             res.steps.append({"step": step, "action": action, "target": node.name or node.aid, "score": round(top.score, 2),
                               "why": top.why, "verified": verified})
             if not verified:
+                if inst.intent == "close":            # don't go on to press some other Close
+                    res.status, res.message = "failed", f"pressed '{node.name or node.aid}', but nothing changed"
+                    break
                 tried.add(node.id)
                 continue
-            if inst.intent == "close" and tree2 is None:
-                res.status, res.message = "done", "window closed"; self._credit(inst, node, tree, top); break
+            if inst.intent == "close":
+                if tree2 is None:
+                    res.status, res.message = "done", "window closed"
+                elif named or tree.modal_root is not None:
+                    res.status, res.message = "done", f"{action} on '{node.name or node.aid}' verified"
+                else:
+                    close_sent = True                 # look again: gone, or asking something
+                    continue
+                self._credit(inst, node, tree, top)
+                break
             if inst.intent in ("set_state", "type", "search", "select", "click", "activate"):
                 res.status, res.message = "done", f"{action} on '{node.name}' verified"
                 self._credit(inst, node, tree, top)
@@ -225,6 +290,12 @@ class Engine:
             rec.update(status=res.status)
             self.mem.log(rec)
         return res
+
+    @staticmethod
+    def _blocked_by_dialog(res, tree: Tree):
+        buttons = [n.name for n in tree.nodes if n.ctype == "Button" and tree.in_modal(n) and n.visible]
+        res.status, res.alternatives = "needs_user", buttons
+        res.message = f"blocked by dialog '{tree.nodes[tree.modal_root].name}': choose one of {buttons}"
 
     def _credit(self, inst, node, tree, cand):
         if cand.why == "memory":

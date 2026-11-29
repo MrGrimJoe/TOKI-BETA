@@ -8,17 +8,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-# canonical concept -> surface words (already lower-cased, light-stemmed)
+# canonical concept -> surface words (already lower-cased, light-stemmed).
+# Only words that name the SAME control belong together. Related-but-different things
+# (sleep/power, store/save, mute/volume, upgrade/update) must stay apart: a wrong synonym
+# clicks the wrong button. Anything not listed is left to the correction memory.
 CONCEPTS = {
-    "notification": "notification notify alert bother annoy interrupt disturb ping popup banner nag",
-    "sound": "sound audio volume speaker noise loud mute",
-    "display": "display screen monitor brightness resolution",
-    "network": "network wifi wi-fi internet connection wireless online",
-    "power": "power battery energy sleep",
-    "personalization": "personalization theme wallpaper background appearance",
-    "account": "account profile login signin",
-    "update": "update upgrade patch",
-    "save": "save store keep",
+    "notification": "notification notify",
+    "sound": "sound audio",
+    "wifi": "wifi wi-fi",
+    "personalization": "personalization personalisation",
+    "login": "login log-in signin sign-in",
     "search": "search lookup",
     "close": "close exit quit dismiss shut",
 }

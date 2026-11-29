@@ -175,3 +175,107 @@ def test_original_observation_preserved_in_log(tmp_path):
     r = e.run("open quiet hours")
     rec = e.mem.load_record(r.run_id)
     assert rec["instruction"] == "open quiet hours" and rec["steps"][-1]["obs"]["type"] == "Window"
+
+
+# ---------------- closing the right thing, once ----------------
+class Fake:
+    """A window that records every action. changes=False: nothing ever changes on screen."""
+    app = "notepad.exe"
+
+    def __init__(self, *kids, title="Untitled - Notepad", changes=True):
+        self.kids, self.title, self.changes, self.hit = list(kids), title, changes, []
+
+    def observe(self):
+        mark = N("Text", f"state {len(self.hit) if self.changes else 0}", handle="mark")
+        return N("Window", self.title, "", self.kids + [mark], handle="win")
+
+    def perform(self, action, node, payload=None):
+        self.hit.append((action, node.handle))
+        return True
+
+
+def titlebar():
+    return N("TitleBar", "", "", [N("Button", "Close", "Close", handle="title-close")], handle="tb")
+
+
+def pane(name, handle):
+    return N("Pane", name, "", [N("Button", "Close", "", handle=handle)], handle=name)
+
+
+def test_close_the_tab_closes_only_the_tab():
+    n = NotepadSim(); hit = []; orig = n.perform
+    n.perform = lambda a, node, p=None: (hit.append(node.handle), orig(a, node, p))[1]
+    assert Engine(n).run("close the tab").status == "done"
+    assert hit == ["close:tab"]
+
+
+@pytest.mark.parametrize("text", ["close the sidebar", "close the search panel", "close the panel", "close gmail",
+                                  "exit full screen", "close the settings page"])
+def test_naming_something_absent_closes_nothing(text):
+    d = Fake(titlebar()); r = Engine(d).run(text)
+    assert r.status == "no_match" and d.hit == []
+
+
+def test_named_pane_gets_its_own_close_once():
+    d = Fake(titlebar(), pane("Sidebar", "side"), pane("Preview", "prev"))
+    r = Engine(d).run("close the sidebar")
+    assert r.status == "done" and [h for _, h in d.hit] == ["side"]
+
+
+@pytest.mark.parametrize("text", ["close", "close the window", "close notepad", "close this app", "close the current window"])
+def test_whole_window_uses_its_title_bar_once(text):
+    d = Fake(titlebar(), pane("Sidebar", "side"))
+    r = Engine(d).run(text)
+    assert [h for _, h in d.hit] == ["title-close"]
+    assert r.status == "failed" and "still open" in r.message
+
+
+@pytest.mark.parametrize("changes", [True, False])
+def test_no_close_button_asks_the_window_once(changes):
+    d = Fake(pane("Sidebar", "side"), changes=changes)
+    r = Engine(d).run("close notepad")
+    assert d.hit == [("close_window", "win")] and r.status == "failed"
+
+
+def test_close_that_changes_nothing_does_not_try_another_button():
+    d = Fake(pane("Tab strip", "one"), pane("Preview", "two"), changes=False)
+    r = Engine(d).run("close the preview")
+    assert {h for _, h in d.hit} == {"two"} and r.status == "failed"
+
+
+def test_close_the_dialog_presses_its_close():
+    dialog = N("Window", "About", "", [N("Button", "Close", "", handle="dlg-close")], handle="dlg", modal=True)
+    d = Fake(titlebar(), dialog)
+    Engine(d).run("close the dialog")
+    assert d.hit[0][1] == "dlg-close" and all(h == "dlg-close" for _, h in d.hit)
+
+
+# ---------------- related words are not the same control ----------------
+@pytest.mark.parametrize("text,button", [
+    ("open the store", "Save"), ("click keep", "Save"), ("click sleep", "Power"), ("click battery", "Power"),
+    ("click mute", "Volume"), ("click brightness", "Display"), ("click upgrade", "Update"),
+    ("open profile", "Account"), ("open wallpaper", "Personalization"), ("click alert", "Notifications"),
+])
+def test_wrong_synonym_does_not_click(text, button):
+    d = Fake(N("Button", button, "", handle=1))
+    r = Engine(d).run(text)
+    assert r.status == "no_match" and d.hit == []
+
+
+# ---------------- destructive controls are never reached without asking ----------------
+@pytest.mark.parametrize("text", ["turn off account", "disable account", "click account", "select account"])
+def test_destructive_asks_however_it_is_reached(text):
+    d = Fake(N("ListItem", "Delete account", "", handle=1))
+    r = Engine(d).run(text)
+    assert r.status == "needs_confirmation" and d.hit == []
+
+
+def test_saying_one_destructive_word_does_not_allow_another():
+    d = Fake(N("Button", "Reset and delete account", "", handle=1))
+    assert Engine(d).run("click reset account").status == "needs_confirmation" and d.hit == []
+
+
+def test_asking_to_delete_is_allowed():
+    d = Fake(N("Button", "Delete account", "", handle=1))
+    Engine(d).run("click delete account")
+    assert d.hit and d.hit[0][1] == 1
