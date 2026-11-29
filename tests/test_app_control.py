@@ -1,3 +1,4 @@
+import pytest
 """
 test_app_control.py -- pins the LAUNCH_APP escaping fix from this session,
 PLUS (this pass) the actual click/type UI-Automation mechanism -- confirmed
@@ -889,3 +890,30 @@ class TestResolveTargetOcrFallback(_AppControlPywinautoFixture):
         assert match is not None
         assert match[2] == "Save"  # real UIA match won, not the OCR fake
         assert calls == []  # OCR never even called
+
+
+class TestMatchTieBreakAndWholeWords(_AppControlPywinautoFixture):
+    """Wrong clicks seen on real captured UI trees (real-apps workflow)."""
+
+    @pytest.mark.parametrize("said, wrong, right", [
+        ("the memory add button", "Memory", "Memory add"),
+        ("the close tab button", "Close", "Close tab"),
+        ("the search users button", "Users", "Search Users"),
+        ("the close (ctrl+f4) button", "Close", "Close (Ctrl+F4)"),
+        ("the plugins button", "INS", "Plugins"),
+        ("the editing evolved button", "Edit", "Editing evolved"),
+        ("open a file button", "A", "Open file"),
+    ])
+    def test_the_fuller_name_wins_in_either_order(self, said, wrong, right):
+        for names in ((wrong, right), (right, wrong)):
+            app_control._Desktop = _make_fake_desktop([_FakeElem("Button", n) for n in names])
+            match, _ = app_control.resolve_target(said)
+            assert match is not None and match[2] == right, names
+
+    @pytest.mark.parametrize("said", ["the x button", "x", "the x"])
+    def test_one_letter_name_still_matches_when_asked_for(self, said):
+        assert app_control._score("X", said) >= app_control._MATCH_THRESHOLD
+
+    @pytest.mark.parametrize("name, said", [("A", "open a file"), ("X", "the exit button"), ("INS", "the plugins button")])
+    def test_fragments_do_not_match(self, name, said):
+        assert app_control._score(name, said) < app_control._MATCH_THRESHOLD

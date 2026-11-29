@@ -259,17 +259,31 @@ def _normalize(s: str) -> str:
     return s.strip().lower().replace("&", "").replace("_", " ")
 
 
+# Words that may surround a one-letter element name ("the X button").
+_ONE_LETTER_FILLER = {"the", "button", "icon", "key", "tab", "on"}
+
+
 def _score(candidate_name: str, target_description: str) -> float:
     """Plain deterministic fuzzy match -- no model involvement whatsoever."""
     a, b = _normalize(candidate_name), _normalize(target_description)
     if not a or not b:
         return 0.0
-    # Exact substring match (either direction) is a very strong signal --
-    # e.g. target "save button" vs element name "Save" should score high
-    # even though difflib's ratio alone would penalize the length mismatch.
-    if a in b or b in a:
-        return max(difflib.SequenceMatcher(None, a, b).ratio(), 0.75)
-    return difflib.SequenceMatcher(None, a, b).ratio()
+    ratio = difflib.SequenceMatcher(None, a, b).ratio()
+    shorter, longer = sorted((a, b), key=len)
+    if len(shorter) == 1:
+        # A single letter turns up in almost any sentence ("open a file"), so
+        # it only counts when it is all that was said besides filler.
+        contained = [w for w in longer.split() if w not in _ONE_LETTER_FILLER] == [shorter]
+    else:
+        # Whole words only: "ins" is not inside "plugins", nor "edit" in "editing".
+        contained = re.search(rf"(?<!\w){re.escape(shorter)}(?!\w)", longer) is not None
+    if contained:
+        # Containment is a strong signal -- "save button" vs element "Save"
+        # should score high despite the length mismatch. The small ratio term
+        # breaks ties, so "Memory add" beats "Memory" for "the memory add
+        # button" regardless of which comes first in the window.
+        return max(ratio, 0.75 + 0.01 * ratio)
+    return ratio
 
 
 class TargetNotFound(Exception):
