@@ -79,7 +79,8 @@ class TestMacroPlayerSafety:
         fake_mouse = types.ModuleType("pywinauto.mouse")
         fake_mouse.click = lambda button="left", coords=(0, 0): calls.append(("click", button, coords))
         fake_keyboard = types.ModuleType("pywinauto.keyboard")
-        fake_keyboard.send_keys = lambda s: calls.append(("send_keys", s))
+        fake_keyboard.send_keys = lambda s, with_spaces=False, **kw: calls.append(
+            ("send_keys", s if with_spaces else s.replace(" ", "")))
         sys.modules["pywinauto.mouse"] = fake_mouse
         sys.modules["pywinauto.keyboard"] = fake_keyboard
         return calls

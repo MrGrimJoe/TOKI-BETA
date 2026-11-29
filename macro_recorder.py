@@ -232,9 +232,9 @@ class MacroPlayer:
                 raw_key = ev.get("key", "")
                 try:
                     if raw_key in _PYNPUT_KEY_TO_SENDKEYS:
-                        send_keys(_PYNPUT_KEY_TO_SENDKEYS[raw_key])
+                        send_keys(_PYNPUT_KEY_TO_SENDKEYS[raw_key], with_spaces=True, with_tabs=True, with_newlines=True)
                     elif len(raw_key) == 1:
-                        send_keys(escape_for_send_keys(raw_key))
+                        send_keys(escape_for_send_keys(raw_key), with_spaces=True, with_tabs=True, with_newlines=True)
                     # else: unrecognized special key -- skip rather than
                     # guess, see _PYNPUT_KEY_TO_SENDKEYS's own comment.
                 except Exception as e:

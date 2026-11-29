@@ -1058,7 +1058,7 @@ class AppController:
             # able to trigger. See escape_for_send_keys()'s own docstring
             # for the single-pass-over-original-characters bug fix this
             # already includes.
-            send_keys(escape_for_send_keys(text))
+            send_keys(escape_for_send_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
             return f"Typed into \"{matched_name}\"."
         except Exception as e:
             return f"Found \"{matched_name}\" but typing failed: {e}"
@@ -1224,7 +1224,7 @@ class AppController:
             # one-time focus click at session start does not risk.
             try:
                 from pywinauto.keyboard import send_keys
-                send_keys(escape_for_send_keys(text) + " ")
+                send_keys(escape_for_send_keys(text) + " ", with_spaces=True, with_tabs=True, with_newlines=True)
             except Exception as e:
                 print(f"[TOKI-Dictation] Typing failed: {e}")
 
