@@ -8,3 +8,6 @@ toki_user.db
 toki_user.db-journal
 *.corrupt-*
 toki_shadow_log.jsonl
+
+# Local UI captures contain on-screen text
+uia_captures/
