@@ -1,4 +1,4 @@
-# TOKI BETA 0.3.69
+# TOKI BETA 0.3.70
 
 Created by **MrMIB**.
 
@@ -17,7 +17,8 @@ confirmation step, and the always-visible Stop button.
 > as it works today. `STATUS.md` is the actual up-to-date, chronological
 > changelog (3,500+ lines); `PROJECT_STATE_OVERVIEW.md` is a shorter
 > structured snapshot of current state. Everything from here down to that
-> divider has been rewritten to match the code as of BETA 0.3.37.
+> divider has been rewritten to match the code as of BETA 0.3.37, then updated for the toki_kg router (round 6): the architecture list, the flow diagram, the
+> knowledge-graph and test sections reflect BETA 0.3.70.
 
 ## Status at a glance
 
@@ -51,13 +52,22 @@ toki_desktop_mark.py   `DesktopMark` itself, plus the 4 popup panels:
                    palette/font/card recipe via `ui_theme.py`)
 orchestrator.py    the brain (WindowsAIAssistant + OllamaRouter) —
                    process_request() runs the full pipeline below, in order
-graph_router.py    Tier A — TOKI's own 80 hand-written intents, matched via
+toki_kg/           the new router (BETA 0.3.70, on by default): pure-Python
+                   knowledge graph + deterministic reasoner, argument
+                   extractor, multi-step planner, and the 1,160-command
+                   library resolver. Answers Tier A and Tier B first; see
+                   toki_kg/README.md and `TOKI_ROUTER` below
+graph_router.py    Tier A — TOKI's own 85 hand-written intents, matched via
                    TF-IDF cosine similarity against a prebuilt Kùzu graph
-                   database (toki_graph_db/); fast, deterministic, offline
+                   database (toki_graph_db/); fast, deterministic, offline.
+                   Now the FALLBACK behind toki_kg (or the only router with
+                   TOKI_ROUTER=legacy)
 wcl_resolver.py    Tier B — only consulted when Tier A misses; matches
                    against the 1,160-command Windows Command Library
                    (wcl_kg/windows_commands_db) through an ordered cascade
-                   of increasingly-loose matching tiers
+                   of increasingly-loose matching tiers. toki_kg/wcl.py does
+                   the same without Kùzu and answers first; this is the
+                   fallback
 categories.py      7 Tier A categories, and the map from every Tier A
                    intent to its category
 intents*.py        the closed Tier A vocabulary (80 intents across 3 files)
@@ -223,10 +233,10 @@ your message
    -> scheduling / conditional pre-check ("in 10 minutes" / "when X drops
       below Y") gets parsed and handed to a background timer/poller,
       separate from everything below                                        [scheduler.py, condition_checker.py]
-   -> Tier A: the graph router tries TOKI's own 80 intents against a
-      prebuilt Kùzu graph via TF-IDF cosine similarity                       [graph_router.py]
-   -> Tier B: only if Tier A missed, the WCL resolver tries the
-      1,160-command Windows library through its ordered matching cascade    [wcl_resolver.py]
+   -> Tier A: TOKI's own 85 intents. toki_kg answers first; if it misses (or
+      errors) the Kùzu graph router tries via TF-IDF cosine similarity       [toki_kg/bridge.py, graph_router.py]
+   -> Tier B: only if Tier A missed, the 1,160-command Windows library:
+      toki_kg's pure-Python resolver first, the Kùzu resolver as fallback    [toki_kg/wcl.py, wcl_resolver.py]
    -> the destructive-shadow guard: if Tier A DID match something, this
       independently asks WCL "is there also a genuinely destructive
       command for this same phrase?" and asks the user instead of
@@ -343,23 +353,35 @@ pip install -r requirements.txt
 python main.py
 ```
 
+## Knowledge graph (`toki_kg/`) — the router that answers first
+
+`toki_kg/` is a pure-Python replacement for the Kùzu router **and** the library resolver (Kùzu was archived in Oct 2025), plus an argument
+extractor, a multi-step planner and taught slang. `orchestrator.py` wraps its router and its WCL resolver with it through `toki_kg/bridge.py`:
+
+| `TOKI_ROUTER` | Who answers |
+|---|---|
+| `kg` (default) | toki_kg first; the old Kùzu router/resolver only on a miss or an error |
+| `shadow` | the old router answers; every disagreement goes to `toki_shadow_log.jsonl` (`python -m toki_kg.shadow_report`) |
+| `legacy` | toki_kg off |
+
+`TOKI_WCL` does the same for the library resolver (default: follows `TOKI_ROUTER`); `TOKI_GENERATION=1` turns file-content generation back on
+(by default "write me a poem" makes an empty `poem.txt` and says it can't generate yet). Without Kùzu installed the pure-Python resolver is used on
+its own. The planner (multi-step requests, taught slang) is tested but not called by the orchestrator yet. Docs: `toki_kg/README.md`,
+`toki_kg/CHECKLIST.md`; `STATUS.md` "toki_kg round 6".
+
 ## Run the tests
 
 ```
-pytest tests/ -q
+pytest tests/ -q                                   # everything; see tests/README.md for what each part needs
+pytest tests/test_toki_kg*.py -q --hypothesis-seed=0   # the toki_kg tests only: pure Python, ~40 s
 ```
 
-Currently: 536 passed, 1 skipped (environment-dependent), 2 xfailed (both
-pre-existing, unrelated, documented gaps) — see `PROJECT_STATE_OVERVIEW.md`
-for what those xfails are. This is the fast, fully-offline, deterministic
-suite (no live Ollama, no live Windows needed) that covers the router, the
-WCL resolver, the extractor, the safety guards, and the orchestrator's
-dispatch logic directly.
+2,051 tests in 56 files (2,048 run by default; 3 are marked `disruptive`). On a Linux machine with PyQt6 (offscreen), kuzu and yt-dlp installed the
+full run is 4 failed (real PowerShell and LaTeX/PDF tooling only; listed in `tests/ci_known_failures.txt`), ~1,956 passed, 68 skipped,
+20 documented xfails. The suite puts the four tracked data files it rewrites back when the session ends (`TOKI_TEST_KEEP_DATA=1` to keep what it
+wrote; see `tests/README.md`). CI (`.github/workflows/tests.yml`) runs the same and fails only on a new failure or a truncated run.
 
-`run.ps1` / `run_all_tests.py` also exist for driving live-Ollama batch
-tests (`batch_test_*.py`) on top of the pytest suite — see those scripts'
-own `--help` / comment headers for current flags, since their scope is
-separate from (and slower than) the pytest suite above.
+`run.ps1` / `run_all_tests.py` also drive the live-Ollama batch tests (`batch_test_*.py`) on top of the pytest suite; see their headers for flags.
 
 ## APIs used
 
@@ -540,3 +562,7 @@ text, no chat window at all — see `main_widget.py`/`WIDGET_README.md`),
 which solves the same "show the user what's happening" problem
 differently rather than carrying any of this forward.
 
+## CI
+`.github/workflows/tests.yml` runs the toki_kg tests (py3.11/3.12), the whole suite on Linux (PyQt6 offscreen; fails only on a failure that is
+not in `tests/ci_known_failures.txt`) and the toki_kg tests on Windows (informational). Run the same locally with
+`python -m pytest tests/test_toki_kg*.py -q --hypothesis-seed=0`.

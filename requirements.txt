@@ -45,6 +45,9 @@ winsdk==1.0.0b10; sys_platform == 'win32'
 # tests/README.md. Not needed to RUN the app, only to run the test suite.
 pytest>=7.0.0
 
+# tests/test_toki_kg_properties.py -- property-based fuzzing of the toki_kg router. Tests only.
+hypothesis>=6.0.0
+
 # voice_pipeline.py -- local/offline wake-word + speech-to-text.
 # openwakeword: wake-word detection (ships its own pretrained ONNX
 #   models + onnxruntime, CPU-only, no torch pulled in by its base

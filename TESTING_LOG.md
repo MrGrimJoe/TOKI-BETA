@@ -486,3 +486,68 @@ filesystem), 0 unexpected failures, 0 unexpected passes.
 
 See STATUS.md's 0.3.69 entry for the complete phrasing-level writeup and
 the full reasoning behind both reverted attempts.
+
+
+---
+
+## toki_kg round 4 (knowledge-graph accuracy pass)
+
+Point-in-time record; see STATUS.md ("toki_kg round 4") for the full write-up.
+
+| Set | Before | After |
+|---|---|---|
+| dev (139) | 130 | 132 |
+| heldout (71) | 71 | 71 |
+| blind (61) | 53 | 58 |
+| blind2 (61) | 57 | 58 |
+| blind3 (48) | 46 | 48 |
+| blind4 (79, fresh, frozen) | 67 | 79 |
+
+Methodology notes: baselined a fresh set before editing; per-prompt diff after every change; differential
+probing of 88 near-miss prompts against the original package (36 changed, reviewed one by one; 6 problems I
+had introduced were fixed). Environment caveat: Linux sandbox, no PyQt6, no Windows, no Ollama.
+
+
+---
+
+## toki_kg round 5 (reasoning, slots, plans, new testing methods)
+
+Point-in-time record; STATUS.md and `toki_kg/CHECKLIST.md` hold the full write-up.
+
+| Measure | Before this round | After |
+|---|---|---|
+| tests (`tests/test_toki_kg*.py`) | 115 | 308 (25 are property/benchmark; 2 need `TOKI_CORPORA`) |
+| generator benchmark, 372 cases, intent + all slots | 84.4% (first run) | 99.2-100% (4 seeds) |
+| contrastive negatives refused | 96/128 (25%) leaked | 128/128 |
+| multi-step chains | failed on rename-extension inheritance (count not recorded) | 60/60 |
+| typo keep / `hey toki,` keep | (not measured) | 72.1% / 100% |
+| CLINC time / date | 3 / 12 of 30 (original graph) | 27 / 23 |
+| CLINC destructive would-run | 0.20% (original graph) | 0.00% of 5,320 |
+| mutation score (knowledge deleted -> some test notices) | 12% | ~13% |
+
+Method notes: baseline before editing; per-prompt before/after diff across six sets after every change; differential
+probing against the original package; disagreement mining against `extractor.py`; mutation testing. Environment: Linux sandbox,
+no PyQt6, no Windows, no Ollama, no handlers.
+
+## toki_kg round 6 (routing / extraction only)
+Fixes were tested as they were made: `tests/test_toki_kg_round6.py` (28 tests: traversal, dropped clauses, named-file override, mass move,
+content-delete, bulk organize, items count, taught slang) and `tests/test_toki_kg_bridge.py` (8 tests: modes, fail-open, shadow log).
+Result: 342 passed, 2 skipped (need CLINC / NL2Bash). The generator, metamorphic, CLINC and NL2Bash evals were not re-run after round 6.
+Speed: `interpret` 0.38 -> 0.28 ms mean (frame scoring skipped for commands sharing nothing with the message).
+`tests/test_toki_kg_wcl.py` (29 tests): all 2,133 library examples resolve to their own command or are ambiguous including it; shell syntax,
+one-word tools, destructive guesses; the app's intents keep priority (0 of 340 app phrasings handed to the library); a bare library phrase is
+not grabbed by a file intent; orchestrator guard that the library is consulted only when intents miss.
+Full-suite regression check (pristine vs patched, Linux, PyQt6 offscreen + kuzu): identical failing set at first (5 failed, 9 errors, all
+environmental). That check caught 8 of my own regressions on its first run, then 2 more when `kg` became the default (WCL value `notes.txt` lost its dot;
+"search the web for cats" matched a pipeline fragment); all fixed.
+
+## BETA 0.3.70 — final numbers
+* Full suite (Linux, PyQt6 offscreen, kuzu, yt-dlp): **4 failed (all environmental, listed), 1,956 passed, 68 skipped, 20 xfailed**, 0 errors, 2,048 run.
+  The 9 formerly-erroring `test_orchestrator.py` tests (stacked `@classmethod`/`@pytest.fixture`, rejected by pytest 9) now run and pass with toki_kg active:
+  they exercise the destructive-shadow guard with the real library resolver.
+* toki_kg tests with the pinned corpora: 387 passed, 0 skipped (`tools/fetch_corpora.sh`).
+* Evals re-run after the round-6 changes: generator 372/372, negatives 128/128, chains 60/60; metamorphic 0 violations; robustness (typo keep 72.1%,
+  voice-noise 82.5%, `hey toki,` 100%, 0.5% wrong command); CLINC time/date/weather 27/23/28 of 30; CLINC destructive command that would run 0 of 5,320;
+  NL2Bash inconsistent dispatches 15 of 5,321 (was 11: "write ... to log.csv"-style requests now route to the file generator, harmless with generation off).
+* Dry runs of the CI gate script: a fake new failure is flagged, a crashed run and a truncated run fail; `tools/fetch_corpora.sh` re-downloads a corrupted file.
+

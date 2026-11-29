@@ -1553,6 +1553,25 @@ def _extract_convert_source(text: str) -> Optional[str]:
     return m3.group(0).strip() if m3 else None
 
 
+_SIZE_LEADING_VERB_RE = re.compile(
+    r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:resize|shrink|enlarge|compress|reduce|make)\s+(?:the\s+|my\s+)?", re.IGNORECASE)
+
+
+def _with_named_source(slots, text: str):
+    """A file NAMED in "resize photo.jpg to 800x600" / "compress report.pdf" is acted on directly, exactly like
+    "convert notes.txt to markdown" already was (explicit_source); only when none is named does the selection apply.
+    None (a slot-extractor miss) passes through untouched."""
+    if slots is None:
+        return None
+    m = _BARE_FILENAME_RE.search(_SIZE_LEADING_VERB_RE.sub("", text, count=1))
+    if m:
+        resolved = resolve_path(m.group(0).strip(), _default_root_for(text))
+        if resolved:
+            slots = dict(slots)
+            slots["explicit_source"] = resolved
+    return slots
+
+
 _SHRINK_WORDS_RE = re.compile(r"\b(shrink|smaller|reduce|too big|too large)\b", re.IGNORECASE)
 _ENLARGE_WORDS_RE = re.compile(r"\b(enlarge|bigger|larger|grow|blow up|too small)\b", re.IGNORECASE)
 _PERCENT_RE = re.compile(r"\bby\s+(\d{1,3})\s*%|\b(\d{1,3})\s*%", re.IGNORECASE)
@@ -2348,10 +2367,11 @@ def extract_slots(intent: str, user_text: str, wcl_variables: Optional[List[str]
         return slots
 
     if intent == "RESIZE_SELECTED_FILE":
-        return _extract_resize_params(text)
+        slots = _extract_resize_params(text)
+        return _with_named_source(slots, text)
 
     if intent == "COMPRESS_SELECTED_FILE":
-        return {"quality": _extract_compress_quality(text)}
+        return _with_named_source({"quality": _extract_compress_quality(text)}, text)
 
     if intent == "EXTRACT_SELECTED_FILE":
         return {}
@@ -2542,6 +2562,14 @@ def extract_slots(intent: str, user_text: str, wcl_variables: Optional[List[str]
     if intent == "GET_WEATHER":
         city = _extract_city(text)
         return {"city": city} if city else {}   # empty city → caller uses cached location
+
+    if intent == "GET_DATE":
+        # "tomorrow's date" / "yesterday's date": a day offset, so TimeAPI.get_date() answers the right day
+        if re.search(r"\btomorrow'?s?\b", text, re.IGNORECASE):
+            return {"day_offset": "1"}
+        if re.search(r"\byesterday'?s?\b", text, re.IGNORECASE):
+            return {"day_offset": "-1"}
+        return {}
 
     if intent == "GET_FORECAST":
         city = _extract_city(text)

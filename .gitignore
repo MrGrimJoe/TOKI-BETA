@@ -2,3 +2,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# personal data: the learned user model
+toki_user.db
+toki_user.db-journal
+*.corrupt-*
+toki_shadow_log.jsonl

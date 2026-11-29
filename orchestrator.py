@@ -1454,6 +1454,17 @@ class WindowsAIAssistant:
                 except Exception:
                     component_router = None
             self.graph_router = LayeredGraphRouter(component_router, self.graph_router)
+        # toki_kg (the new knowledge-graph router): TOKI_ROUTER=kg (default) | shadow | legacy.
+        # kg = toki_kg decides, the old router is the fallback; shadow = the old router decides and toki_kg's answer is
+        # only logged to toki_shadow_log.jsonl (python -m toki_kg.shadow_report).
+        # Fails open to the old router on any error -- see toki_kg/bridge.py.
+        try:
+            from toki_kg.bridge import make_router as _make_kg_router
+            self.graph_router = _make_kg_router(self.graph_router, known_intents=INTENTS.keys())
+        except Exception:
+            pass
+        # which router actually answers: "kg" (toki_kg first, the old router as fallback), "shadow" or "legacy"
+        self.router_mode = getattr(self.graph_router, "toki_mode", "legacy")
         # windows_command_library matching lives in its OWN graph now --
         # see wcl_resolver.py's module docstring for why this replaced
         # tiers A2/B of the old toki_graph_db. Same fail-open pattern.
@@ -1463,6 +1474,13 @@ class WindowsAIAssistant:
                 self.wcl_resolver = None
         except Exception:
             self.wcl_resolver = None
+        # toki_kg's pure-Python WCL resolver (no Kuzu): used on its own when the Kuzu one is missing, shadowed
+        # against it otherwise (TOKI_WCL / TOKI_ROUTER = legacy | shadow | kg). Fails open -- see toki_kg/bridge.py.
+        try:
+            from toki_kg.bridge import make_wcl_resolver as _make_kg_wcl
+            self.wcl_resolver = _make_kg_wcl(self.wcl_resolver)
+        except Exception:
+            pass
         self.dispatcher = ToolDispatcher()
         self.generator = FileGenerator(model_name=model_name)
         self.app_controller = AppController()
@@ -3331,6 +3349,26 @@ class WindowsAIAssistant:
             specific piece of information.
         """
         meta = _intent_meta(intent)
+
+        if meta["kind"] == "generate" and not skip_generate_name_check:
+            # Decision (MrMIB): until content generation is ready, "write me a poem" makes an EMPTY poem.txt and says
+            # so, instead of running the generator. TOKI_GENERATION=1 puts the generator back (toki_kg.ontology_extension).
+            try:
+                from toki_kg import ontology_extension as _kgx
+                from toki_kg.plan import empty_file_for_request as _empty_file
+                _gen_off = not _kgx.generation_available()
+            except Exception:
+                _gen_off = False
+            if _gen_off:
+                _name, _notice = _empty_file(user_prompt)
+                _mk = extract_slots("MAKE_FILE", f"create a file called {_name}")
+                if _mk:
+                    _res = dict(self._dispatch("MAKE_FILE", user_prompt, _mk, context, on_output, on_done,
+                                               on_thinking_token, on_generate_token, on_generate_done))
+                    _res["response"] = f"{(_res.get('response') or '').strip()} {_notice}.".strip()
+                    return _res
+                self._commit_history(user_prompt, _notice)
+                return {"thinking": "", "response": _notice + ".", "kind": "chat"}
 
         if meta["kind"] == "generate":
             # BETA 0.3.55: ask for a name instead of silently defaulting to

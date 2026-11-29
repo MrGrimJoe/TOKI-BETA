@@ -1,3 +1,6 @@
+> **Historical (BETA 0.3.53).** A record of merging two branches at that version; nothing here describes the current code. For the current state
+> read `PROJECT_STATE_OVERVIEW.md` ("Current state"), `STATUS.md` and `priority.md`.
+
 # Merge notes — BETA 0.3.53 (0.3.51-intents branch + 0.3.52-display branch)
 
 ## What was actually in the two uploaded zips

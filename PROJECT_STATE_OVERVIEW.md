@@ -1,18 +1,48 @@
-# TOKI — project state overview (as of BETA 0.3.37, checkpoints 1+2 merged)
+# TOKI — project state overview (current: BETA 0.3.70)
 
-> **Stale notice:** this snapshot hasn't been refreshed since BETA
-> 0.3.37 — the project is at BETA 0.3.49 now, 12 versions later
-> (search-first fallback, real timer/reminder support, app-existence
-> confidence checks, macro/dictation disambiguation, among others — see
-> STATUS.md's most recent entries). Numbers and specifics below may not
-> match the current code; treat this as historical framing of *how the
-> system is structured*, not a source of current facts.
->
-> Also: this file, like the old README, used to describe `app.py` as
-> the UI — that's now fixed in `README.md` (widget-only, confirmed
-> permanent, not transitional). If anything below still references
-> `app.py`/`ChatBubble`/`MainWindow`/`Worker`, read it as describing the
-> pre-widget UI, not the current one.
+> **How to read this file.** The first section ("Current state") is accurate as of BETA 0.3.70 (which includes the toki_kg router). Sections 1–5
+> after it are a **historical snapshot from BETA 0.3.37** and are kept for how the system was structured and what was found broken and fixed
+> then; their numbers (test counts, intent counts, "not wired yet") are out of date. `STATUS.md` is the chronological record, `priority.md` the
+> open-items list, `tests/README.md` the test map, `toki_kg/README.md` the new router.
+
+## Current state (BETA 0.3.70)
+
+**What it is.** A Windows desktop assistant: a small widget (`main_widget.py` + `toki_desktop_mark.py`) you talk to with Ctrl+K or type to; the
+brain is `orchestrator.py`. Everything deterministic runs first, a local Ollama model is only the fallback, and nothing is sent to a cloud LLM.
+
+**How a message flows now** (the order is unchanged from before; what changed is who answers each step):
+1. canned replies; scheduling / conditional pre-check (`scheduler.py`, `condition_checker.py`).
+2. **Tier A, the app's own 85 intents:** `toki_kg` answers first (`TOKI_ROUTER=kg`, the default); the Kùzu `graph_router.py` is the fallback on a
+   miss or an error (`toki_kg/bridge.py`). `shadow` makes the old router answer and logs disagreements; `legacy` turns toki_kg off.
+   A file-acting intent chosen for a message that names no file and is word for word a library phrase ("Remove file share") yields to the library.
+3. **Tier B, the 1,160-command Windows Command Library:** only when Tier A missed. `toki_kg/wcl.py` (pure Python, no Kùzu) answers first; the Kùzu
+   `wcl_resolver.py` is the fallback when present. Values are cut from the text as typed, shell syntax never reaches a command line, a guess never
+   auto-picks a destructive command, pipeline fragments and code-taking commands are never filled from a sentence.
+4. destructive-shadow guard, WCL eligibility gate (only `safe`, no unresolved variables), slot extraction (`extractor.py`, regex-only, asks instead
+   of guessing), then Ollama for genuine misses, then dispatch (`executor.py`, a real killable process).
+5. **File generation is off by default:** "write me a poem" creates an empty `poem.txt` and says it can't generate content yet
+   (`TOKI_GENERATION=1` restores the generator).
+
+**toki_kg** (`toki_kg/`): a pure-Python typed knowledge graph + deterministic reasoner (74 intents it understands; 11 of the app's 85 intents
+are not in it and keep using the old router), an argument extractor (`slots.py`), a multi-step planner with pronoun binding (`plan.py`), taught slang,
+the library resolver (`wcl.py`) and the bridge. The planner is tested but **not called by the orchestrator yet**.
+
+**Switches:** `TOKI_ROUTER` = `kg` (default) | `shadow` | `legacy`; `TOKI_WCL` (same, defaults to `TOKI_ROUTER`); `TOKI_SHADOW_ALL=1`;
+`TOKI_GENERATION=1`. Files created at run time (gitignored): `toki_user.db`, `toki_shadow_log.jsonl`.
+
+**Tests and CI.** 2,051 tests in 56 files (`tests/README.md`); on Linux 4 failures that need real PowerShell or LaTeX/PDF tooling, listed in
+`tests/ci_known_failures.txt`. `.github/workflows/tests.yml`: toki_kg tests (py3.11/3.12, with the CLINC150/NL2Bash corpora pinned by commit and
+SHA-256 so no test is skipped), the whole suite with a no-new-failures gate that also rejects a truncated run, and an informational Windows job.
+The suite restores the four tracked data files it rewrites. The toki_kg checks that are not pytest (`toki_kg/eval/`): generator 372/372,
+128/128 negatives refused, metamorphic 0 violations, CLINC time/date/weather 27/23/28 of 30, 0 destructive commands would run on 5,320
+out-of-scope utterances.
+
+**Not done / not known:** real and voice prompts (only simulated noise), a live run on a real Windows machine, the first GitHub run, wiring the
+planner and taught slang into the app, Urdu beyond a starter pack. See `priority.md`.
+
+---
+
+## Historical snapshot (BETA 0.3.37) — sections below are not current
 
 This is a **structured snapshot**, not a changelog — `STATUS.md` (3,500+
 lines) is the chronological narrative of every session's work, in order,
@@ -423,3 +453,12 @@ something like this:
 > `_escape_ps_slot()`; no interactive confirmation-dialog mechanism
 > exists or should be assumed to exist — safety is "don't auto-run it",
 > not "ask permission first".
+
+
+## 5a. toki_kg (standalone knowledge graph) — added after 0.3.69
+
+`toki_kg/` is a pure-Python typed graph + deterministic reasoner intended to replace the Kùzu-backed
+`graph_router.py` (Kùzu was archived Oct 2025). **Wired into `orchestrator.py` through `toki_kg/bridge.py`**, selected with
+`TOKI_ROUTER=kg|shadow|legacy` (default **`kg`**: toki_kg answers first, the old router is the fallback; `shadow` = old router answers and disagreements go to `toki_shadow_log.jsonl`, read with `python -m toki_kg.shadow_report`). Its pure-Python Windows Command Library resolver (`toki_kg/wcl.py`, all 1,160 commands) replaces Kuzu there too (used first; Kuzu, when present, is the fallback). Only routing and WCL are used; the planner/slot filling are not consumed by the
+orchestrator yet. Docs: `toki_kg/README.md`; STATUS.md "toki_kg round 6"; tests: `tests/test_toki_kg*.py`; item status: `toki_kg/CHECKLIST.md`.
+Decided: poem/story requests make an empty named file (`poem.txt`) plus a "can't generate yet" notice (`GENERATION_AVAILABLE = False`)

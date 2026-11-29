@@ -1,0 +1,3 @@
+# Everything the toki_kg test suite needs (it is pure Python: no PyQt6, no Kuzu, no network).
+pytest>=7.0.0
+hypothesis>=6.0.0

@@ -1,0 +1,101 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # Gating. The knowledge-graph router, slot extractor, planner, WCL resolver, router bridge and the
+  # property-based fuzz tests. Pure Python, so it runs in about a minute.
+  toki-kg:
+    name: toki_kg (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+      # CLINC150 + NL2Bash, pinned to exact upstream commits and SHA-256 checked (tools/fetch_corpora.sh)
+      - name: fetch evaluation corpora
+        run: bash tools/fetch_corpora.sh "$RUNNER_TEMP/corpora"
+      # fixed hypothesis seed: a red build means a code change, not a lucky random draw. Every test must RUN: a
+      # skipped corpus test would mean the independent checks silently stopped happening, so any skip fails the job.
+      - name: toki_kg tests
+        env:
+          TOKI_CORPORA: ${{ runner.temp }}/corpora
+        run: |
+          python -m pytest tests/test_toki_kg*.py -q -p no:cacheprovider -rs --hypothesis-seed=0 | tee toki_out.txt
+          if grep -q "^SKIPPED" toki_out.txt; then echo "a toki_kg test was skipped"; exit 1; fi
+
+  # Gating. The whole existing suite, so a toki_kg change cannot quietly break the app. Some tests need a real
+  # Windows desktop / PowerShell / ffmpeg and fail on any Linux runner: those are listed in
+  # tests/ci_known_failures.txt and only a failure NOT on that list turns this red.
+  app-suite:
+    name: app suite (no new failures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: system libraries for PyQt6 (offscreen)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0
+      - run: pip install -r requirements-ci.txt PyQt6 kuzu Pillow requests yt-dlp
+      - name: full suite
+        run: python -m pytest tests -q -p no:cacheprovider -rfE --hypothesis-seed=0 --junitxml=junit.xml | tee pytest_out.txt || true
+      - name: no new failures (and the run was not cut short)
+        run: python .github/scripts/check_failures.py pytest_out.txt tests/ci_known_failures.txt --min-tests 1900 --junit junit.xml
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-suite-results
+          path: |
+            pytest_out.txt
+            junit.xml
+          retention-days: 14
+
+  # Informational: the toki_kg tests on the platform the app actually runs on. Not gating until it has been
+  # green a few times.
+  toki-kg-windows:
+    name: toki_kg on Windows (informational)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+      - run: python -m pytest tests/test_toki_kg*.py -q -p no:cacheprovider --hypothesis-seed=0

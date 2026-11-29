@@ -1,8 +1,206 @@
 # TOKI — current status
 
+## BETA 0.3.70 — toki_kg router + 1,160-command library resolver are now the default; CI; docs refreshed; test-suite hygiene
+
+Version 0.3.69 -> 0.3.70 (`VERSION`). This entry is the summary; "toki_kg round 6" below has the detailed notes of the routing/extraction work, and
+earlier "toki_kg round 4/5" entries are the sandboxed accuracy passes that led here. Their test counts were true at the time; the final numbers are here.
+
+**What users now talk to (changed behaviour)**
+* **Tier A:** `toki_kg` answers first, the Kùzu `graph_router.py` is the fallback on a miss or an error (`TOKI_ROUTER=kg`, the default;
+  `shadow` = old router answers and disagreements are logged to `toki_shadow_log.jsonl`; `legacy` = toki_kg off). `assistant.router_mode` reports it.
+  Code: `toki_kg/bridge.py`, wired in `orchestrator.py` right after `LayeredGraphRouter`; every error fails open to the old router.
+* **Tier B:** `toki_kg/wcl.py` resolves all 1,160 library commands in pure Python (no Kùzu, no database file) and answers first; the Kùzu
+  `wcl_resolver.py` is the fallback when present, and the only-resolver-left when Kùzu is missing (it is archived). `TOKI_WCL` overrides per component.
+* **Priority between the two tiers is unchanged** (the app's intents first, the library only on a miss, a library hit auto-runs only when `safe`),
+  plus one new rule: a file-acting intent chosen for a message that names no file and is word for word a library phrase ("Remove file share",
+  "Resize partition") yields to the library. Measured: 55 of 160 library phrasings the new router used to claim are handed back, 0 of 340 app phrasings.
+* **"write me a poem" / story / essay / song** makes an **empty named file** through the normal MAKE_FILE path and says "I can't generate content just
+  yet…" (`poem.txt`; "write a poem called ocean" -> `ocean.txt`; a full file name in the request wins; names with `..`/separators fall back to `poem.txt`).
+  `TOKI_GENERATION=1` (or `ontology_extension.GENERATION_AVAILABLE = True`) restores the old generator. `generation_available()` reads it at call time.
+* **Named file for resize / compress** (`resize photo.jpg to 800x600`, `compress report.pdf`) acts on that file (`explicit_source`, as convert already did)
+  instead of the selection (`extractor.py`, `apis.py`). **"tomorrow's date"** answers tomorrow (`TimeAPI.get_date(day_offset)`, `intents.py`, `extractor.py`).
+
+**toki_kg fixes made on the way** (all with tests): `..`/UNC names refused; creating or moving into a system location or a whole drive asks first; a rename
+cannot carry a path; "open notepad and kill it" is two steps; a mentioned name/file/path/link that no argument used makes a plan `ask`; "move all/every …"
+takes the mass-delete confirmation path; "delete line 2 in x.txt" no longer deletes the file; bulk "organize … by type" with no folder named asks first;
+"how many items" counts files and folders; taught slang (`when I say X I mean Y`, persisted, never inside quotes/file names, destructive meanings always
+confirm; reachable through the Planner API, **not yet from the app**); `interpret` ~25% faster (commands sharing nothing with the message are skipped).
+
+**WCL resolver rules (found by the full-suite check, then fixed):** the value is cut from the text as typed (`notes.txt` kept its dot); one-word cmd.exe
+tools (`which`, `start`, `write`) can't swallow a sentence; pipeline fragments (`| Where-Object {{ … }}`) and commands taking code (`{command}`,
+`{script_block}`, `{condition}` …) are never filled from a sentence; a path variable doesn't take a sentence; synonym/fuzzy guesses never auto-pick a
+destructive command; shell syntax in the text as typed never reaches a command line.
+
+**Tests, CI, hygiene**
+* 2,051 tests / 56 files. Linux (PyQt6 offscreen, kuzu, yt-dlp): **4 failed (real PowerShell / LaTeX only), 1,956 passed, 68 skipped, 20 xfailed.**
+  New files: `test_toki_kg_round6.py`, `_bridge.py`, `_wcl.py`, `_app.py` (the real orchestrator with toki_kg active, poem.txt, all router modes).
+* **9 `test_orchestrator.py` tests had been erroring** under pytest 9 (`@classmethod` stacked above `@pytest.fixture` is rejected); the order is fixed and
+  they pass, with toki_kg active, exercising the destructive-shadow guard against the real library resolver. `yt-dlp` is needed by the video tests.
+* **`tests/conftest.py`:** older tests run with `TOKI_GENERATION=1` (they test the generator path; the toki_kg tests run with the shipped default off);
+  the four tracked data files the suite rewrites (`toki_graph_db`, `conversation_memory.jsonl`, `execution_test_log.jsonl`, `vocab_staging.jsonl`) are
+  snapshotted at session start and restored at the end (session hooks; `TOKI_TEST_KEEP_DATA=1` opts out).
+* **CI `.github/workflows/tests.yml`** (actionlint-clean): toki_kg tests on py3.11/3.12 with CLINC150 + NL2Bash fetched by `tools/fetch_corpora.sh`
+  (pinned to exact upstream commits, SHA-256 checked, re-downloads a corrupted file) and any skipped test failing the job; the whole suite with a gate
+  (`.github/scripts/check_failures.py`) that fails on a failure not in `tests/ci_known_failures.txt`, on fewer than 1,900 tests, on a missing summary or
+  junit file, and uploads the results; an informational Windows job. `requirements-ci.txt`, `hypothesis` in `requirements.txt`, `.gitignore` covers
+  `toki_user.db` and `toki_shadow_log.jsonl`. **The workflow has not run on GitHub yet; its first run is the real check.**
+* Evals re-run after the changes (numbers in TESTING_LOG.md): generator 372/372, negatives 128/128, metamorphic 0 violations, CLINC time/date/weather
+  27/23/28 of 30 with 0 of 5,320 destructive commands that would run, NL2Bash 15 of 5,321 inconsistent (was 11; log.csv-style "write …" requests now
+  reach the file generator, which is off by default).
+
+**Docs refreshed:** README (architecture, flow, toki_kg switches, tests), PROJECT_STATE_OVERVIEW (new "Current state"; the 0.3.37 sections are marked
+historical), `priority.md` (every old item re-verified live: all four former bugs fixed; new open list), `tests/README.md` (generated per-file table),
+`toki_kg/README.md` + `CHECKLIST.md`, MERGE_NOTES (marked historical), TESTING_LOG. The six old "(Claude, sandboxed)" tags in this file's headings and
+text were removed at MrMIB's request; no authorship tags in anything added.
+
+**Still open** (also in `priority.md`): real and voice prompts (only simulated typos/noise so far); a live run on a real Windows machine; the first GitHub
+run; the planner and taught slang are not called by the orchestrator; Urdu is a starter pack; ontology mutation score ≈ 13%. Roll back any time with
+`TOKI_ROUTER=legacy`.
+
+---
+
+## toki_kg round 6 (detail; final numbers are in the BETA 0.3.70 entry above) — pre-wiring fixes, poem.txt decision, taught slang, router + WCL wired in (default `kg`), CI
+
+Request: do the "not done" list and the pre-wiring fixes from the round-5 review, then wire the new router in.
+
+**Wired in (active by default, switchable):** `toki_kg/bridge.py` gives the same `classify` / `classify_or_ask` / `close` contract as `GraphRouter`;
+`orchestrator.py` wraps `self.graph_router` with it right after `LayeredGraphRouter`. `TOKI_ROUTER=kg|shadow|legacy`, default
+**kg**: toki_kg answers first, the old router is the fallback, any error inside toki_kg fails open (`assistant.router_mode` reports it).
+`shadow` makes the old router answer and appends every disagreement to `toki_shadow_log.jsonl` (`python -m toki_kg.shadow_report`).
+
+**Fixed:** `..` and UNC names refused again; creating/moving into a system location or a whole drive needs OK; a rename cannot carry a
+path; a verb-led tail is its own step (`open notepad and kill it`); a quoted/file/path/link mention that no argument used makes the plan
+`ask` instead of `ready`; a named file overrides the selection for resize/convert/compress (`path` slot); `move all/every ...` takes the
+mass-delete path; `delete line 2 in x.txt` no longer deletes the file; `organize ... by type` with no folder named needs OK;
+`how many items` counts files and folders; `GET_DATE` takes `day_offset` (`apis.py`, `intents.py`, `extractor.py`).
+**Decision recorded:** poem/story/essay/song requests are understood (`STRICT_GENERATE_FILE = False`) and, while
+`GENERATION_AVAILABLE = False`, planned as an empty named file (`write me a poem` -> `poem.txt`) with the notice
+"I can't generate content just yet...". **New:** taught slang (`when I say gronk I mean delete`; persisted in the user model; never
+inside quotes/file names; destructive meanings always confirm; known words and unknown meanings refused; `Interpreter.forget`).
+**Speed:** `interpret` skips commands that share no concept or word with the message: 0.38 -> 0.28 ms mean on the eval phrasings.
+`hypothesis` is declared in `requirements.txt`. Urdu pack unchanged (not a priority).
+
+**Also wired in this round (orchestrator.py, all fail-open):**
+* **WCL, all 1,160 commands, pure Python:** `toki_kg/wcl.py` reads `wcl_kg/windows_command_library.widened.json` and answers `resolve()` with the
+  same result shape as `WCLResolver` (no Kuzu, no database file). Tiers: exact alias / cmdlet name, curated verb synonym, alias + trailing value,
+  verb...noun bracket, fuzzy. A synonym or fuzzy guess never auto-picks a destructive command; shell syntax in the text as typed (`& | ; < > ` $ ( )`)
+  never reaches a command line; one-word cmd.exe tools (`which`, `start`, `write`) can't swallow a sentence. `bridge.make_wcl_resolver`:
+  with no Kuzu it is used on its own, with Kuzu it answers first and Kuzu is the fallback (`TOKI_WCL` / `TOKI_ROUTER` = kg (default) | shadow | legacy).
+* **Priority between the app's intents and the library is unchanged:** the library is still consulted only when the intents miss
+  (`classification is None`), and a WCL hit still auto-runs only when it is `safe` with at most one variable. One new rule, in
+  `KgRouter._library_owns`: a file-acting intent (DELETE_ITEM, MAKE_FILE, MOVE_ITEM, *_SELECTED_FILE ...) chosen for a message that names no
+  concrete file and is word for word a library phrase ("Remove file share", "Resize partition") is handed to the library instead of asking
+  "which file?". Measured: 55 of the 160 library phrasings the new router used to claim are handed back; **0 of 340 app phrasings** are.
+* **Poem/story in the app:** `_dispatch` makes an empty named file (`poem.txt`) through the normal MAKE_FILE path and appends "I can't generate
+  content just yet...". `TOKI_GENERATION=1` puts the old generator back.
+* **Named file for resize / compress in the app:** `extractor.py` fills `explicit_source` (as convert already did) and `apis.py` honours it.
+
+**Regression check (full suite, Linux, PyQt6 offscreen + kuzu installed, pristine clone vs patched clone):** the failing set is identical,
+the same 5 failures + 9 errors (they need real PowerShell / ffmpeg / PDF tooling / a Windows desktop); 1938 passed with the patch, with `TOKI_ROUTER` at its `kg` default. The first
+run of this check caught 8 regressions of mine (the poem.txt behaviour vs the old generator tests; the router wrappers hiding `.db`),
+fixed before shipping: `generation_available()` is read at call time, `tests/conftest.py` runs the older tests with `TOKI_GENERATION=1`,
+and the wrappers delegate unknown attributes to the router they wrap. `tests/test_toki_kg_app.py` covers the in-app poem.txt path and builds
+the assistant in all three router modes. The generator / metamorphic / CLINC / NL2Bash evals were NOT re-run.
+
+**CI (`.github/workflows/tests.yml`, validated with actionlint):** `toki_kg` tests on py3.11/3.12 (gating, fixed hypothesis seed);
+the whole app suite on Linux with PyQt6 offscreen, failing only on a failure not listed in `tests/ci_known_failures.txt`
+(`.github/scripts/check_failures.py`; also fails on a crashed run); the toki_kg tests on Windows (informational until it has been green a few times).
+**Still open:** real/voice prompts (the shadow log collects real ones); a live run of the app on your machine.
+
+---
+
+## toki_kg round 5 — reasoning + argument extraction + new testing methods (sandboxed; NOT wired into the app)
+
+Request: a knowledge graph that *reasons* and extracts the many variables different calls need, tested by methods that do
+not rely on earlier eval sets, plus a checklist of the original graph's failures to avoid. `orchestrator.py`,
+`graph_router.py`, `extractor.py` are untouched. Full item-by-item status: `toki_kg/CHECKLIST.md`.
+
+**New:** `slots.py` + `slot_schema.py` (typed mentions, marker-driven joint role assignment, free-text extractors, validation),
+`plan.py` (multi-step plans, discourse state, coreference, dataflow), `lang_ur.py` (starter pack), `eval/` (gen, metamorphic,
+robustness, selfcheck, external, mutation, diff_extractor, probes), three test files (308 tests).
+
+**Results (Linux sandbox):** generator 99.2-100% (intent AND every slot), negatives 128/128, chains 60/60, metamorphic 0 violations in
+12,894 checks, typo keep 72.1%, `hey toki,` keep 100%, voice-noise keep 82.5%, CLINC time/date/weather 27/23/28 of 30,
+CLINC destructive that would actually run 0 of 5,320, NL2Bash inconsistent 11 of 5,213, frames-only on your phrasings 72.8%.
+Earlier six eval sets: unchanged (dev 132/139, heldout 71/71, blind 58/61, blind2 58/61, blind3 48/48, blind4 79/79); 0 regressions
+checked per prompt after every change. Full repo suite: 14 failed / 9 errors both with and without these changes (no PyQt6/Windows).
+
+**Bugs the new methods found that no hand-written set would:** courtesy words glued onto values; particles and the assistant's
+own name taken as values; a leading "the" stripped from dictated text; dictated names truncated at "is"/"at"; a negator not reaching
+past a few words; polite prefixes disabling first-word rules in three separate places; "should I delete x" dispatching DELETE;
+duplicate dict keys silently wiping aliases (twice); a forecast firing on "tomorrow" alone (alarms, banking); an unresolved
+"current" letting a kill run with no target; the *test harness itself* hiding changed questions from the mutation tester.
+
+**Mistakes of mine caught by per-prompt diffs before shipping:** `open` listed as an adjective; a too-broad forecast veto; a
+too-broad how-to rule (`google how to tie a tie`); `local` "corrected" to `locale`; `do i need a jacket` blocked; an unneeded
+`stop the process` alias; `access` added as an app.
+
+**Honest limits:** I tuned on my generator, the robustness perturbations, and CLINC time/date/location/volume + one NL2Bash rule,
+so those numbers are optimistic. **Mutation score is only ~13%**: most single aliases/cues could vanish unnoticed
+(`python -m toki_kg.eval.mutation` lists survivors). Not done: wiring/Windows/handlers, learning-from-slang, WCL commands, real voice prompts.
+**Decision still yours:** `STRICT_GENERATE_FILE`. **Handler must support** `day_offset`, `unsupported`/`risks` (plan status `confirm`).
+
+---
+
+## toki_kg round 4 — knowledge-graph accuracy pass (sandboxed; NOT wired into the app yet)
+
+Scope: the standalone `toki_kg/` package (pure-Python replacement for the archived Kùzu graph).
+`orchestrator.py` / `graph_router.py` are untouched; this ships `toki_kg/`, `tests/test_toki_kg.py`
+and docs only.
+
+**Method.** Wrote a fresh frozen set first (`toki_kg/eval/blind_set4.py`, 79 positives + 28
+negatives) and baselined it **before** editing: 67/79 correct, 1 wrong dispatch, 1 false dispatch.
+The older blind sets scored 93-96% because they had been tuned against; blind4 gave the honest
+85%. Every change was checked with a per-prompt before/after diff across all six sets, plus a
+differential probe of ~90 adversarial near-misses against the original package.
+
+**Results (correct / positives, before -> after):** dev 130->132 of 139, heldout 71->71 of 71,
+blind 53->58 of 61, blind2 57->58 of 61, blind3 46->48 of 48, **blind4 67->79 of 79**.
+Wrong dispatches 2->1 (the one left is dev's `organize by file type into folders`, see below), false dispatches
+2->0, regressions against previously-correct prompts: 0 except two deliberate poem/story ones
+(correct -> *asked*, never a wrong action).
+
+**Real bugs fixed (root causes, not phrases):**
+- A multi-word action alias containing "is/are/was" (`what is in`) was demoted by its *own*
+  internal copula by the "is X -> state" rule.
+- `what is in my downloads` dispatched **DOWNLOAD_PLAYING_VIDEO**; `when was notes.txt created`
+  dispatched **MAKE_FILE** (would have created the file); `make me a calculator program` (one of
+  GENERATE_FILE's own phrasings) dispatched FIND_PROCESS; `is there a new folder` dispatched MAKE_FOLDER.
+- `where am i`: base ontology gave it to CURRENT_LOCATION while the phrasing corpus files it under
+  GET_LOCATION. Now geographic unless a filesystem word is present.
+- A format word always implied *convert* (`the pdfs` is a group); `GENERATE_FILE` fired on the bare verb
+  "write"; `TOP_PROCESSES_BY_CPU` tied with `TEMPERATURE_SENSORS` on `how warm is my cpu`.
+
+**New rules / data** (all in `ontology_extension.py` + small hooks in `engine.py`/`text.py`): wh-question
+aliases, indefinite-new => create, definitional guard, `ALIAS_GATES`, adjectival participles,
+`PLURAL_REINTERPRET`, `downloads`/`duplicates` sense rules, clipboard setter verbs, existence questions,
+descriptor fillers (`available`, `connected`), `MOD_SELECTED`, `ACTION_LOOK_UP`, mute/volume scope.
+
+**Self-inflicted mistakes caught by the diff, before shipping:** (1) listing `open` as an adjectival
+participle broke 5 `open <file>` prompts; (2) treating "recognised-but-unused words" as non-slot
+evidence broke 6 prompts + 1 test, reverted; (3) the first clipboard rule ignored that `desktop` implies a folder.
+
+**Needs YOUR decision.** Your own eval sets contradict each other: blind & blind2 expect
+`write a poem about the sea` / `write a short story about a dragon` => GENERATE_FILE, blind3 expects
+`write me a poem about love` NOT to dispatch. Default is now `STRICT_GENERATE_FILE = True` (these
+*ask* before writing a file; `write a script` / `...save it to a file` still dispatch). Flip the constant
+in `ontology_extension.py` to restore the old behaviour (verified both ways).
+
+**Known remaining (left alone on purpose):** `organize by file type into folders` -> SORT_FOLDER_BY_TYPE is
+labelled wrong in the dev set but is arguably the correct reading of that intent's own description;
+`how many items are here` (files vs folders), `sort these files by their extension`, `is steam open`,
+`what did i copy` are genuine ambiguities that safely *ask*.
+
+**Verified:** `pytest tests/test_toki_kg.py` 36 -> 115 passed; 49 of the new tests FAIL on the original
+package (so they detect the bugs). Full repo suite in a Linux sandbox: 1524 -> 1639 passed (+115 = new tests),
+identical 14 failures / 9 errors with and without these changes (environment: no PyQt6/Windows).
+Not verified: anything on real Windows, live Ollama, or wiring into the orchestrator.
+
+---
+
 ## BETA 0.3.69 — closed 23 of the 38 tracked KNOWN_GAPS from the 0.3.68
 sweep, found and fixed two real normalize() bugs, caught and reverted a
-self-inflicted regression before it shipped (Claude, sandboxed)
+self-inflicted regression before it shipped (sandboxed)
 
 Direct continuation of 0.3.68's `KNOWN_GAPS` list. Goal: close as many of
 the 38 tracked gaps as safely possible using the same low-risk technique
@@ -100,7 +298,7 @@ tweak. That's real progress, not the whole distance.
 
 ## BETA 0.3.68 — broad routing-generalization sweep across ALL 74 Tier A
 intents (not just video download), component-router health regression
-guard (Claude, sandboxed)
+guard (sandboxed)
 
 Continuation of the same 0.3.67 session, prompted by a direct question:
 "how much longer is this gonna take." The honest answer needed real data
@@ -173,7 +371,7 @@ remaining list, not a guess.
 ## BETA 0.3.67 — kuzu double-Database lock bug (silently disabled component
 routing on Windows in production), DISK_USAGE/NETWORK_INFO invalid-PowerShell
 bug, video downloader ffmpeg over-blocking, DOWNLOAD_PLAYING_VIDEO/
-DOWNLOAD_VIDEO_URL routing gaps, disruptive-test hygiene (Claude, sandboxed)
+DOWNLOAD_VIDEO_URL routing gaps, disruptive-test hygiene (sandboxed)
 
 Started from a real test run on the user's own Windows machine
 (TESTING_LOG.md: 6 failed, 6 errors) plus live user feedback about video
@@ -331,7 +529,7 @@ table in TESTING_LOG.md.
   rather than claiming it's more solid than it is.
 
 
-## BETA 0.3.66 — WCL resolver safety fixes, disambiguation UX gap, recording/"function" routing bug, Tier A vocabulary gaps, file-converter bugs, folder-name cache LRU bug (Claude, sandboxed, spans several chat sessions)
+## BETA 0.3.66 — WCL resolver safety fixes, disambiguation UX gap, recording/"function" routing bug, Tier A vocabulary gaps, file-converter bugs, folder-name cache LRU bug (sandboxed, spans several chat sessions)
 
 User-driven review across several sessions, each starting from a real
 complaint or a delivered zip rather than a self-directed audit. Recording
@@ -1164,7 +1362,7 @@ just not wired into that second call site yet.
 
 
 
-**Found while independently re-verifying 0.3.56 (Claude, sandboxed), not
+**Found while independently re-verifying 0.3.56 (sandboxed), not
 self-reported by that session.** 0.3.56's own header comment on
 `_GENERATE_FUNCTION_RE` claims the "function" pre-check "doesn't touch
 folder/file/script/program at all" and is "[d]eliberately scoped to
@@ -5156,7 +5354,7 @@ steps.
 
 ---
 
-## BETA 0.3.21 — code cleanup pass + the 21-error kuzu lock bug fully closed (Claude, sandboxed) — 304/3 stable, 5 more leak sites found and fixed beyond the one patched last session
+## BETA 0.3.21 — code cleanup pass + the 21-error kuzu lock bug fully closed (sandboxed) — 304/3 stable, 5 more leak sites found and fixed beyond the one patched last session
 
 **Context:** requested as a general "clean up and optimize" pass over the whole
 codebase (`app_control.py` excluded — off-limits pending the voice rebuild).
@@ -5422,3 +5620,10 @@ No graph DB present → the app still runs, just falls back to LLM-only classifi
 everything (graph_router.py fails open, see its module docstring). In practice, per BETA 0.3.46
 above, Ollama is now the rare path rather than the common one — see that entry for what happens
 on a miss instead.
+
+**Heads-up (test hygiene):** running the whole suite rewrites four tracked data files (`toki_graph_db`, `conversation_memory.jsonl`,
+`execution_test_log.jsonl`, `vocab_staging.jsonl`), and a second run on top of the mutated copies produced dozens of bogus errors. Before re-running locally:
+`git checkout -- toki_graph_db conversation_memory.jsonl execution_test_log.jsonl vocab_staging.jsonl`. CI is unaffected (fresh checkout).
+The first version of the WCL resolver was caught by this same check: it turned `notes.txt` into `notestxt` and matched "search the web for cats"
+to a pipeline fragment; both fixed (values come from the typed text; pipeline fragments and code-taking commands are never filled from a sentence).
+

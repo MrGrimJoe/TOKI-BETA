@@ -218,7 +218,7 @@ INTENTS: Dict[str, Dict[str, Any]] = {
     "GET_DATE": {
         "description": "What's today's date",
         "kind": "api", "api": "time", "action": "get_date",
-        "slots": [],
+        "slots": ["day_offset"],
         "reversible": False,
     },
     "GET_WEATHER": {

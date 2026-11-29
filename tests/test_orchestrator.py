@@ -347,8 +347,8 @@ class TestCannedGreetingSkipsBothLlmCalls:
 # test_graph_router.py/test_wcl_resolver.py -- skips cleanly if absent.
 
 class TestDestructiveShadowGuardCoversAmbiguous:
-    @classmethod
     @pytest.fixture(scope="class")
+    @classmethod
     def assistant(cls):
         a = orchestrator.WindowsAIAssistant()
         if a.graph_router is None or a.wcl_resolver is None:
@@ -1397,8 +1397,8 @@ class TestOllamaRouterClassifyExtraContext:
 # visible to the user.
 
 class TestAmbiguousCandidatesSurfacedNotDiscarded:
-    @classmethod
     @pytest.fixture(scope="class")
+    @classmethod
     def assistant(cls):
         a = orchestrator.WindowsAIAssistant()
         if a.graph_router is None or a.wcl_resolver is None:

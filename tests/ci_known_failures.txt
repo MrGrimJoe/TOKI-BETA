@@ -1,0 +1,7 @@
+# Failures/errors the full suite has on a Linux runner for environmental reasons only (BETA 0.3.70, pytest 9, PyQt6 offscreen,
+# kuzu + yt-dlp installed). They need LaTeX/pandoc PDF tooling or a real PowerShell. CI fails only on a failure that is NOT listed here.
+# Remove a line when you fix the test (CI tells you when a listed test now passes); never add one to hide a regression.
+FAILED tests/test_document_backend.py::TestRealConversion::test_markdown_to_pdf_real_conversion
+FAILED tests/test_move_copy_context_e2e.py::TestMoveItemRealPowerShellExecution::test_put_it_in_bare_folder_name_actually_moves_the_real_file
+FAILED tests/test_move_copy_context_e2e.py::TestRealDirectoryAutoCreation::test_existing_folder_is_reused_not_duplicated
+FAILED tests/test_move_copy_context_e2e.py::TestRealDirectoryAutoCreation::test_new_bare_folder_name_is_really_created_on_disk

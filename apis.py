@@ -304,8 +304,14 @@ class TimeAPI:
     def get_time(self) -> str:
         return datetime.now().strftime("%I:%M %p")
 
-    def get_date(self) -> str:
-        return datetime.now().strftime("%A, %B %d, %Y")
+    def get_date(self, day_offset=0) -> str:
+        """day_offset: 1 = tomorrow, -1 = yesterday (from toki_kg's "tomorrow's date")."""
+        from datetime import timedelta
+        try:
+            off = int(day_offset)
+        except (TypeError, ValueError):
+            off = 0
+        return (datetime.now() + timedelta(days=off)).strftime("%A, %B %d, %Y")
 
 
 class LocationAPI:
@@ -371,8 +377,8 @@ class FileConvertAPI:
         except Exception as e:
             return f"Couldn't convert that file: {e}"
 
-    def resize_selected(self, width: str = "", height: str = "", scale: str = "") -> str:
-        path = self._current_selection_path()
+    def resize_selected(self, width: str = "", height: str = "", scale: str = "", explicit_source: str = "") -> str:
+        path = explicit_source or self._current_selection_path()
         if not path:
             return "Nothing is selected right now -- drag a file onto TOKI first."
         try:
@@ -389,8 +395,8 @@ class FileConvertAPI:
         except Exception as e:
             return f"Couldn't resize that file: {e}"
 
-    def compress_selected(self, quality: str = "") -> str:
-        path = self._current_selection_path()
+    def compress_selected(self, quality: str = "", explicit_source: str = "") -> str:
+        path = explicit_source or self._current_selection_path()
         if not path:
             return "Nothing is selected right now -- drag a file onto TOKI first."
         try:
