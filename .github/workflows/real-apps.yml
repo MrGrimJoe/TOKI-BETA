@@ -1,0 +1,116 @@
+name: real-apps
+
+# Launches real apps on a real Windows runner, records their UI Automation trees,
+# and measures how TOKI's click matcher behaves on them. Nothing here is installed
+# on your own machine. Results: the job summary (tables) and the 'real-app-captures'
+# artifact (JSON trees, screenshots, eval report).
+#
+# Informational, not gating: no baseline exists yet, so nothing fails on a bad score.
+# The only red conditions are "not a single app could be captured" and a broken script.
+
+on:
+  workflow_dispatch:
+    inputs:
+      heavy:
+        description: "Also install heavy apps (LibreOffice, ~10 extra minutes)"
+        type: boolean
+        default: false
+      only:
+        description: "Comma-separated app ids to capture (blank = all). ids: see tools/ci_apps.json"
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 4 * * 1"   # weekly: tracks what app updates do to real UI trees
+  push:
+    branches: [main, master]
+    paths:
+      - app_control.py
+      - tools/capture_uia.py
+      - tools/ci_*.py
+      - tools/ci_apps.json
+      - tools/eval_capture_robustness.py
+      - tests/e2e_windows/**
+      - .github/workflows/real-apps.yml
+
+concurrency:
+  group: real-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  real-apps:
+    name: capture + evaluate on windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      HEAVY: ${{ inputs.heavy }}
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: python dependencies
+        shell: pwsh
+        run: python -m pip install pytest hypothesis pywinauto comtypes pillow
+
+      # Facts about the runner's desktop session. UI Automation and screenshots need an
+      # interactive desktop; if this prints nothing sensible, that is the first thing to look at.
+      - name: desktop session diagnostics
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          python --version
+          Write-Host "UserInteractive: $([Environment]::UserInteractive)"
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { Write-Host "screen $($_.DeviceName) $($_.Bounds)" }
+          Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Format-Table | Out-String | Write-Host
+          (Get-CimInstance Win32_OperatingSystem).Caption
+
+      # One bad package never stops the others (see the script's header).
+      - name: install apps (chocolatey)
+        shell: pwsh
+        run: |
+          $a = @("tools/ci_install_apps.py")
+          if ($env:HEAVY -eq "true") { $a += "--heavy" }
+          if ($env:ONLY) { $a += @("--only", $env:ONLY) }
+          python @a
+
+      - name: capture real UI trees
+        shell: pwsh
+        run: |
+          $a = @("tools/ci_capture_apps.py", "--out", "captures")
+          if ($env:HEAVY -eq "true") { $a += "--heavy" }
+          if ($env:ONLY) { $a += @("--only", $env:ONLY) }
+          python @a
+
+      - name: evaluate the click matcher on the captured trees
+        if: always()
+        shell: pwsh
+        run: python tools/eval_capture_robustness.py captures --out captures/eval.json --md captures/eval.md
+
+      # Best effort: a failure is a finding to read (it prints the element names it saw), not a red build.
+      - name: end-to-end real click/type (best effort)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          TOKI_REAL_APPS: "1"
+        run: python -m pytest tests/e2e_windows -q -p no:cacheprovider -rA --junitxml=captures/e2e.xml
+
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-app-captures
+          path: captures/
+          if-no-files-found: warn
+          retention-days: 60
