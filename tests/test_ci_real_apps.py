@@ -127,3 +127,15 @@ def test_eval_restores_app_control_patches(tmp_path):
     els = [_el(n, x=i * 80) for i, n in enumerate(["File", "Edit", "View", "Save"])]
     ev.evaluate([_capture(tmp_path, els)])
     assert before == (app_control._get_focused_window, app_control._get_focused_window_title, app_control._ocr_find_text_on_screen)
+
+
+def test_parent_passes_arguments_the_child_accepts(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cap.sys, "platform", "win32")
+    monkeypatch.setattr(cap.subprocess, "run", lambda cmd, **kw: seen.append(cmd))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    cap.main(["--out", str(tmp_path), "--only", "notepad", "--window-timeout", "7"])
+    got = []
+    monkeypatch.setattr(cap, "capture_one", lambda app, out, timeout: got.append((app["id"], timeout)) or {})
+    assert cap.main(seen[0][2:]) == 0
+    assert got == [("notepad", 7.0)]

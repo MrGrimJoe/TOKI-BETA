@@ -189,7 +189,7 @@ def run_all(args) -> int:
         if os.path.exists(status_path):
             os.remove(status_path)
         child = [sys.executable, os.path.abspath(__file__), "--child", app["id"], "--out", args.out,
-                 "--manifest", args.manifest, "--timeout", str(args.window_timeout)]
+                 "--manifest", args.manifest, "--window-timeout", str(args.window_timeout)]
         try:
             subprocess.run(child, timeout=args.per_app_timeout)
         except subprocess.TimeoutExpired:
