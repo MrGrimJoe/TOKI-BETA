@@ -199,7 +199,7 @@ def cmd_label(args) -> None:
         if pt is None:
             print("   no click seen, skipped.")
             continue
-        info = Desktop(backend="uia").from_point(*pt)
+        info = Desktop(backend="uia").from_point(*pt).element_info
         identity = {"name": getattr(info, "name", "") or "",
                     "control_type": getattr(info, "control_type", "") or "",
                     "class_name": getattr(info, "class_name", "") or ""}
