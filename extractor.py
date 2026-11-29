@@ -118,11 +118,41 @@ _PROC_NOISE = {"process", "processes", "app", "apps", "application", "applicatio
                "thing", "things", "stuff", "something", "anything", "a", "an", "the", "any", "some", "my"}
 
 
+# "chrome please" / "chrome for me" / "chrome?" -- manners and punctuation are not part of a process name.
+_PROC_TAIL_RE = re.compile(r"(?:[\s,]+(?:please|pls|plz|for me|right now|now|thanks|thank you)\b|[?!.,]+)+\s*$", re.I)
+
+# "can you lock my pc?" is a request to do it, not a question about it. Only rewritten when an action verb follows.
+_POLITE_LEAD_RE = re.compile(
+    r"^\s*(?:(?:hey|hi|hello|ok(?:ay)?)[\s,]+)?(?:toki[\s,]+)?(?:please[\s,]+)?(?:can|could|would|will)\s+(?:you|u)\s+"
+    r"(?:please\s+|pls\s+|kindly\s+|just\s+|quickly\s+)*", re.I)
+_ACTION_VERBS = (
+    "open|launch|run|start|restart|kill|close|stop|end|lock|empty|clear|delete|remove|make|create|rename|move|copy|put|"
+    "find|search|google|show|list|check|get|set|turn|switch|toggle|mute|unmute|increase|decrease|raise|lower|take|play|"
+    "pause|schedule|cancel|remind|click|press|type|write|read|save|download|convert|resize|compress|extract|zip|unzip|"
+    "generate|scan|group|organi[sz]e|tell"
+)
+_ACTION_VERB_RE = re.compile(rf"^(?:{_ACTION_VERBS})\b", re.I)
+# Conditions, negations, hypotheticals and how-to wording keep the original text (and so the question gate).
+_NOT_A_PLAIN_REQUEST_RE = re.compile(r"\b(?:if|when|whether|ever|even|not|never|without|how|why)\b|n['\u2019]t\b", re.I)
+
+
+def polite_order(text: str) -> str:
+    """'Hey Toki, could you kill chrome please?' -> 'kill chrome'. Anything else is returned unchanged."""
+    m = _POLITE_LEAD_RE.match(text or "")
+    if not m:
+        return text
+    rest = text[m.end():]
+    if not _ACTION_VERB_RE.match(rest) or _NOT_A_PLAIN_REQUEST_RE.search(rest):
+        return text
+    rest = re.sub(r"(?:[\s,]+(?:please|pls|plz)\b|[?!.\s])+$", "", rest, flags=re.I)
+    return rest or text
+
+
 def _clean_process_name(raw: str) -> Optional[str]:
     """'a process' -> None, 'the app' -> None, 'all chrome windows' -> 'chrome', 'a zombie' -> 'zombie'.
     Words that only describe the KIND of thing (process, app, window...) are never a process name; returning None
     makes the caller ask which process, instead of running Stop-Process -Force on the article 'a'."""
-    words = (raw or "").strip().strip("'\"").split()
+    words = _PROC_TAIL_RE.sub("", (raw or "").strip()).strip("'\"").split()
     while words and words[0].lower() in _PROC_LEAD:
         words.pop(0)
     while words and words[-1].lower() in _PROC_TRAIL:
@@ -3142,15 +3172,18 @@ def resolve_missing_slot(intent: str, original_text: str, answer: str, wcl_varia
 # this text before a canned reply is the right, fully deterministic
 # answer.
 
+_HOW_ARE_YOU = (r"(?:how['\u2019]?s?\s+it\s+going|how\s+are\s+(?:you|u)(?:\s+doing)?(?:\s+today)?|how\s+(?:you|u)\s+doing|"
+                r"what['\u2019]?s\s+up)")
+_HELLO = r"(?:hey|hi|hiya|hello|yo|sup|howdy|good\s+(?:morning|afternoon|evening))(?:\s+there)?(?:[\s,]+toki)?"
 _GREETING_RE = re.compile(
-    r"^\s*(hey|hi|hello|yo|sup|howdy)\s*[!.]?\s*"
-    r"(how'?s?\s+it\s+going|how\s+are\s+you|what'?s\s+up)?\s*[!.?]?\s*$",
+    rf"^\s*(?:{_HELLO}\s*[!.,]?\s*(?:{_HOW_ARE_YOU})?|{_HOW_ARE_YOU})(?:[\s,]+toki)?\s*[!.?]*\s*$",
     re.IGNORECASE,
 )
 _CLOSING_RE = re.compile(
-    r"^\s*(thanks?|thank\s+you|thx|ok(ay)?|cool|got\s+it|sounds?\s+good|"
-    r"that'?s\s+all|bye|goodbye|see\s+ya)"
-    r"[,.]?\s*(that'?s\s+all(\s+for\s+now)?|for\s+now|for\s+the\s+help)?\s*[!.]?\s*$",
+    r"^\s*(?:thanks?(?:\s+(?:a\s+lot|so\s+much|very\s+much))?|thank\s+you(?:\s+(?:so|very)\s+much)?|thx|ok(?:ay)?|cool|"
+    r"nice(?:\s+(?:one|job|work))?|great(?:\s+(?:job|work))?|good\s+(?:job|work|night)|well\s+done|awesome|got\s+it|"
+    r"sounds?\s+good|that['\u2019]?s\s+all|bye(?:\s+bye)?|goodbye|see\s+(?:ya|you))(?:[\s,]+toki)?"
+    r"[,.]?\s*(?:that['\u2019]?s\s+all(?:\s+for\s+now)?|for\s+now|for\s+the\s+help)?\s*[!.]*\s*$",
     re.IGNORECASE,
 )
 

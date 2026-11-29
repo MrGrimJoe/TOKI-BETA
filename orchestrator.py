@@ -85,7 +85,7 @@ from extractor import (
     looks_like_function_creation,
     looks_like_move_or_copy_phrasing,
     looks_like_ambiguous_start_recording, looks_like_ambiguous_stop_recording,
-    canned_reply, _is_wcl_code_like_var, _strip_answer_filler,
+    canned_reply, polite_order, _is_wcl_code_like_var, _strip_answer_filler,
 )
 from apis import WeatherAPI, WebSearchAPI, TimeAPI, LocationAPI, FileConvertAPI, VideoDownloadAPI, FileOrganizerAPI, FileGroupingAPI, is_api_failure, location_cache
 from clip_qr import ClipboardFileAPI, QrCodeAPI
@@ -1975,6 +1975,10 @@ class WindowsAIAssistant:
         the UI can show a pill + narration + result per step instead of
         merging them into one undifferentiated blob.
         """
+        # "can you lock my pc?" means "lock my pc". Not applied to the answer to a question TOKI just asked.
+        if not any(getattr(self, a, None) for a in ("_pending", "_pending_confirmation", "_pending_graph_ask")):
+            user_prompt = polite_order(user_prompt)
+
         segments = _split_chain_if_viable(user_prompt, self.graph_router)
 
         if len(segments) == 1:

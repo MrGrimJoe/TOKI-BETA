@@ -1,5 +1,12 @@
 # TOKI — current status
 
+## After 0.3.71 — polite requests and greetings
+
+* "can/could/would/will you <action>?" is handled exactly like the plain order (`extractor.polite_order`). 0.3.71 had made the "?" form of lock and kill web-search.
+  Requests containing if / when / whether / ever / even / not / never / without / how / why are left as typed, so the question gate still applies to them.
+* "kill chrome please" / "for me" / "now" no longer put those words into the process name.
+* More greetings and sign-offs ("hello there", "thanks a lot", "good job") get an instant reply instead of a web search, with or without Ollama.
+
 ## BETA 0.3.71 — heavy-testing pass: PowerShell quote injection closed, questions are not orders, web search is the default fallback
 
 Version 0.3.70 -> 0.3.71 (`VERSION`). Found by driving the live orchestrator with `RunningCommand` mocked (so the exact PowerShell text is visible), executing the generated
