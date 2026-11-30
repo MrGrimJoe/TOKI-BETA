@@ -426,6 +426,11 @@ def _screen_state(window, name: str):
                         continue
     except Exception:
         return None
+    return types, (elements, tuple(states), *_outer_state(window))
+
+
+def _outer_state(window):
+    """(title, top-level windows): cheap to read, and enough on its own when a click opens or renames a window."""
     try:
         title = window.window_text()
     except Exception:
@@ -435,7 +440,14 @@ def _screen_state(window, name: str):
                         if w.element_info.control_type != "ToolTip")
     except Exception:
         top = frozenset()
-    return types, (elements, tuple(states), title, top)
+    return title, top
+
+
+def _pin_window(window):
+    """The window itself, not a description of it. A pywinauto specification such as "the active window" is looked up
+    again on every use, which after a click that opens a popup or dialog waits several seconds and then fails."""
+    resolve = getattr(window, "wrapper_object", None)
+    return resolve() if callable(resolve) else window
 
 
 def _identity_of(elem) -> Dict[str, str]:
@@ -1209,7 +1221,7 @@ class AppController:
         if not right:  # context menus open outside the window, so a right click can't be checked reliably
             started = time.monotonic()
             try:
-                window = _get_focused_window()
+                window = _pin_window(_get_focused_window())
                 before = _screen_state(window, matched_name)
             except Exception:
                 before = None
@@ -1236,6 +1248,8 @@ class AppController:
     def _screen_changed(window, name: str, before) -> bool:
         for wait in _CLICK_SETTLE_SECONDS:
             time.sleep(wait)
+            if _outer_state(window) != before[1][2:]:
+                return True
             after = _screen_state(window, name)
             if after is None or after[1] != before[1]:  # unreadable usually means the window closed
                 return True

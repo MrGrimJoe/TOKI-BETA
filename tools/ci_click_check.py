@@ -32,7 +32,7 @@ SKIP_NAME = re.compile(
     r"close|exit|quit|delete|remove|uninstall|install|format|shut|restart|sign|log ?o|reset|clear|discard|print|"
     r"update|upgrade|buy|send|share|minimi[sz]e|maximi[sz]e|restore|feedback|default|sync|erase|empty|format|"
     r"turn off|power", re.I)
-CHANGED_PIXELS = 150         # fewer differing pixels than this is a blinking caret, not a change
+CHANGED_PIXELS = 40          # blinking carets are masked out first; one new digit in a calculator is about 80
 PARKED = (2, 2)              # where the mouse rests while screenshots are taken
 
 
@@ -69,6 +69,15 @@ def changed_pixels(before, after, noise=None):
     return diff.histogram()[255]
 
 
+def changed_box(before, after):
+    """(left, top, right, bottom) around the differing pixels within the screenshot, or None."""
+    from PIL import ImageChops
+    if before.size != after.size:
+        return None
+    return ImageChops.difference(before.convert("RGB"), after.convert("RGB")).convert("L").point(
+        lambda v: 255 if v > 24 else 0).getbbox()
+
+
 def verdict_of(answer):
     if answer.startswith('Clicked "'):
         return "changed"
@@ -94,9 +103,12 @@ def summary_markdown(rows):
     for app in apps + ["**all**"]:
         mine = [r for r in rows if app in ("**all**", r["app"])]
         lines.append(f"| {app} | " + " | ".join(str(sum(r["outcome"] == o for r in mine)) for o in outcomes) + " |")
-    times = sorted(r["seconds"] for r in rows if r["outcome"] != "not clicked")
-    if times:
-        lines += ["", f"seconds per click: median {times[len(times) // 2]:.2f}, slowest {times[-1]:.2f}"]
+    done = [r for r in rows if r["outcome"] != "not clicked"]
+    for label, values in (("seconds per click", [r["seconds"] for r in done]),
+                          ("of which not spent finding the control", [r["seconds"] - r.get("find", 0) for r in done])):
+        if values:
+            values.sort()
+            lines += ["", f"{label}: median {values[len(values) // 2]:.2f}, slowest {values[-1]:.2f}"]
     return "\n".join(lines) + "\n"
 
 
@@ -132,6 +144,17 @@ def check_app(app, out_dir, limit):
     import app_control
     from pywinauto import mouse
     from pywinauto.keyboard import send_keys
+
+    spent = {}
+    find = app_control.resolve_target
+
+    def timed_find(*args, **kwargs):
+        started = time.time()
+        try:
+            return find(*args, **kwargs)
+        finally:
+            spent["find"] = spent.get("find", 0.0) + time.time() - started
+    app_control.resolve_target = timed_find
 
     exe = find_exe(app)
     if not exe:
@@ -180,9 +203,11 @@ def check_app(app, out_dir, limit):
                 time.sleep(0.6)
                 before = _grab(win)
                 controller = app_control.AppController()
+                spent.clear()
                 started = time.time()
                 answer = controller.click(name)
                 if controller.pending_click:          # a tie: take the first, which is also a real click
+                    spent.clear()
                     started = time.time()
                     answer = controller.answer_pending("1") or answer
                 seconds = time.time() - started
@@ -192,15 +217,18 @@ def check_app(app, out_dir, limit):
                 pixels = changed_pixels(before, after, noise)
                 verdict = verdict_of(answer)
                 row = {"app": app["id"], "type": kind, "name": name, "verdict": verdict, "pixels": pixels,
-                       "seconds": round(seconds, 2), "outcome": judge(verdict, pixels), "answer": answer[:200]}
+                       "seconds": round(seconds, 2), "find": round(spent.get("find", 0.0), 2),
+                       "outcome": judge(verdict, pixels), "answer": answer[:200]}
                 if row["outcome"] in ("false alarm", "not flagged"):
                     stem = re.sub(r"[^A-Za-z0-9]+", "_", f"{app['id']}_{name}")[:60]
+                    row["where"] = changed_box(before, after)
                     before.save(os.path.join(out_dir, f"{stem}_before.png"))
                     after.save(os.path.join(out_dir, f"{stem}_after.png"))
                 with open(os.path.join(out_dir, f"{app['id']}.jsonl"), "a", encoding="utf-8") as f:
                     f.write(json.dumps(row) + "\n")
                 print(f"{app['id']:16} {kind:11} {name[:34]!r:38} {row['outcome']:17} pixels={pixels:<8} "
-                      f"{seconds:.2f}s  {'' if verdict != 'not clicked' else answer[:80]}", flush=True)
+                      f"{seconds:.2f}s find={row['find']:.2f}s  {row.get('where') or ''}"
+                      f"{'' if verdict != 'not clicked' else answer[:80]}", flush=True)
                 send_keys("{ESC}{ESC}")
                 time.sleep(0.5)
             except Exception as e:

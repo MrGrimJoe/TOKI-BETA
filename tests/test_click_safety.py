@@ -229,6 +229,35 @@ def test_unreadable_window_afterwards_counts_as_changed(setup):
     assert AppController().click("quit").startswith('Clicked "Quit"')
 
 
+def test_the_window_is_pinned_before_the_click(setup, monkeypatch):
+    """After the click, "the active window" may be something else or nothing; the check must not look it up again."""
+    screen = setup(Elem("Button", "Apply"), changes=False)
+    looked_up = []
+
+    class Spec:
+        def __getattr__(self, name):
+            looked_up.append(name)
+            return getattr(screen, name)
+
+        def wrapper_object(self):
+            return screen
+    monkeypatch.setattr(app_control, "_get_focused_window", lambda: Spec())
+    monkeypatch.setattr(app_control, "_get_focused_window_title", lambda: "App")
+    monkeypatch.setattr(app_control, "resolve_target", lambda d: ((40, 15, "Apply"), None))
+    assert "nothing on screen" in AppController().click("apply")
+    assert looked_up == []
+
+
+def test_a_new_title_is_enough_without_reading_the_whole_window(setup):
+    screen = setup(Elem("Button", "Apply"), changes=False)
+    reads = []
+    original = screen.descendants
+    screen.descendants = lambda: (reads.append(1), original())[1]
+    screen.on_click = lambda: setattr(screen, "title", "Other")
+    assert AppController().click("apply").startswith("Clicked")
+    assert len(reads) == 2  # finding the control, and the look before the click
+
+
 # ── taught targets earn trust ────────────────────────────────────────────
 
 DESC, NAME = "the funky little icon in the corner", "IconGlyph9F"

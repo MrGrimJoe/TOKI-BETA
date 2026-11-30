@@ -25,7 +25,7 @@ def test_verdicts(answer, verdict):
 
 
 @pytest.mark.parametrize("verdict, pixels, outcome", [
-    ("changed", 5000, "agree: changed"), ("changed", 0, "not flagged"), ("nothing", 20, "agree: no change"),
+    ("changed", 5000, "agree: changed"), ("changed", 0, "not flagged"), ("changed", 80, "agree: changed"), ("nothing", 20, "agree: no change"),
     ("nothing", 5000, "false alarm"), ("not clicked", 5000, "not clicked"),
 ])
 def test_judge(verdict, pixels, outcome):
@@ -43,6 +43,7 @@ def test_changed_pixels_ignores_what_already_flickered():
     assert cc.changed_pixels(base, caret, noise=caret) == 0
     assert cc.changed_pixels(base, menu, noise=caret) == 1600
     assert cc.changed_pixels(base, Image.new("RGB", (50, 50))) == 10000
+    assert cc.changed_box(base, menu) == (10, 10, 90, 90) and cc.changed_box(base, base) is None
 
 
 def test_summary_counts():
