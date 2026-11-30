@@ -249,8 +249,9 @@ class Engine:
             self._record(run_id, inst, tree, raw, node, top.score, action, top.why)
             ok = self.driver.perform(action, node, payload)
             tree2, verified = self._await_change(inst, action, node, tree, payload)
-            # flaky pattern -> physical click once. Never for a close: a second press can answer the dialog it opened.
-            if not verified and ok and action != "click" and inst.intent != "close" and tree2 is not None:
+            # flaky pattern -> physical click once, and only after `settle` showed no change at all. (Real Windows needs
+            # this: invoking Notepad's title-bar Close with unsaved text does nothing, a click opens the save dialog.)
+            if not verified and ok and action != "click" and tree2 is not None:
                 self.driver.perform("click", node)
                 tree2, verified = self._await_change(inst, "click", node, tree, payload)
                 action += "+click"

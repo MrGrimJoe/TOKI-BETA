@@ -302,7 +302,7 @@ def test_slow_window_is_acted_on_once(text, button):
     assert len(d.hit) == 1
 
 
-def test_close_that_never_shows_is_not_pressed_twice():
+def test_close_that_never_shows_gets_one_real_click_and_no_more():
     d = Fake(titlebar(), changes=False)
     r = Engine(d, settle=0.2).run("close notepad")
-    assert d.hit == [("invoke", "title-close")] and r.status == "failed"
+    assert d.hit == [("invoke", "title-close"), ("click", "title-close")] and r.status == "failed"

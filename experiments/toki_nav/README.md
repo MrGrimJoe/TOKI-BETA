@@ -24,7 +24,7 @@ eng.correct("No, I meant focus")                           # or eng.correct(node
 Driver contract: `observe() -> raw dict | None`, `perform(action, node, payload) -> bool`; actions: invoke, select, toggle, expand, click, set_text, close_window.
 
 ## Behaviour guarantees (tested on fixtures)
-"close" closes the window only when the window (or nothing) is named, and asks it at most once; "close the sidebar/tab"
+"close" closes the window only when the window (or nothing) is named, presses that one button (plus one real click if nothing at all happens); "close the sidebar/tab"
 only presses a Close belonging to that thing · related words (sleep/power, store/save) are not synonyms ·
 Ambiguity → asks, not guesses · unexpected dialogs → `needs_user` · destructive-looking targets, including ones reached
 on the way to another page → `needs_confirmation` ·

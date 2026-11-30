@@ -3,8 +3,9 @@
 ## 2026-11-30 — first run on real Windows (CI)
 * `smoke_windows.py` (workflow `toki-nav`) drives Notepad, Calculator and Paint: the UIA driver works; 27–85 nodes read
   in 0.07–0.23 s. Typing, opening Notepad's File menu, the save dialog and closing windows behaved.
-* Found and fixed: a title-bar Close was invoked and then clicked again because the save dialog hadn't appeared yet.
-  The engine now waits up to 1 s before judging an action, and never presses a Close twice.
+* The engine now waits up to 1 s before judging an action, so a merely slow window isn't pressed again. Invoking
+  Notepad's title-bar Close with unsaved text does nothing at all, so the one fallback physical click stays (removing
+  it broke "close notepad" in the next run).
 * Still failing there: "click seven" / "click plus" (the buttons are named "7" and "Add") and "open the file menu" in
   Paint (the button is "File tab").
 
