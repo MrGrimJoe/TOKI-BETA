@@ -11,12 +11,12 @@ corrections ─► memory.Memory (SQLite alias table + JSONL log; provisional �
 
 ## Modules
 `lang.py` parser + concept lexicon · `uia.py` normalizer/cache · `match.py` ranking · `memory.py` corrections ·
-`engine.py` loop/verify/correct · `sim.py` scripted fixture apps · `collect_windows.py` pywinauto driver (**untested**) · `bench.py`.
+`engine.py` loop/verify/correct · `sim.py` scripted fixture apps · `collect_windows.py` pywinauto driver (smoke-tested in CI only) · `bench.py`.
 
 ## Use
 ```python
 from toki_nav import Engine, Memory
-from toki_nav.collect_windows import PywinautoDriver      # Windows only, untested
+from toki_nav.collect_windows import PywinautoDriver      # Windows only, smoke-tested in CI
 eng = Engine(PywinautoDriver(".*Settings"), Memory("toki.db", log_dir="logs"))
 r = eng.run("turn off app notifications")                 # r.status: done|no_match|ambiguous|needs_user|needs_confirmation|failed
 eng.correct("No, I meant focus")                           # or eng.correct(node_index=17)

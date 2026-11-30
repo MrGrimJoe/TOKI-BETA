@@ -1,5 +1,13 @@
 # STATUS
 
+## 2026-11-30 — first run on real Windows (CI)
+* `smoke_windows.py` (workflow `toki-nav`) drives Notepad, Calculator and Paint: the UIA driver works; 27–85 nodes read
+  in 0.07–0.23 s. Typing, opening Notepad's File menu, the save dialog and closing windows behaved.
+* Found and fixed: a title-bar Close was invoked and then clicked again because the save dialog hadn't appeared yet.
+  The engine now waits up to 1 s before judging an action, and never presses a Close twice.
+* Still failing there: "click seven" / "click plus" (the buttons are named "7" and "Add") and "open the file menu" in
+  Paint (the button is "File tab").
+
 ## 2026-11-29 — four wrong-click bugs fixed
 * "close the tab/sidebar" no longer closes the window; with nothing matching it reports `no_match`.
 * A window close is sent once (title-bar Close, else `close_window`); no repeats, no moving on to another Close button.
@@ -13,7 +21,7 @@
 **Done**: research report (`docs/RESEARCH.md`); parser, normalizer, matcher, correction memory, engine, fixtures, benchmark; 36 tests passing (Linux, fixtures only).
 **Bugs found by tests and fixed this session**: memory-taught navigation never completed; vanished window (Close click) judged "unverified"; close ambiguity between title-bar and tab Close (now prefers title bar).
 **Known gaps / not done**
-- Windows path untested (`collect_windows.py`); no real-app benchmark; accuracy numbers do not exist yet.
+- Windows path only smoke-tested (`collect_windows.py`); no real-app benchmark; accuracy numbers do not exist yet.
 - Large trees (3000 nodes) ≈ 4.6 ms warm / 10 ms cold, dominated by normalization; true incremental updates not implemented.
 - Fixture search only matches page titles, so "disable do not disturb" from Settings home returns `no_match` (sim limitation, but also shows the hop/search strategy depends on the app's own search).
 - Lexicon is tiny (7 concepts).

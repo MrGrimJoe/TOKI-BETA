@@ -32,7 +32,8 @@ class Result:
 
 
 class Engine:
-    def __init__(self, driver, memory: Memory | None = None, app: str | None = None, max_steps=8):
+    def __init__(self, driver, memory: Memory | None = None, app: str | None = None, max_steps=8, settle=1.0):
+        self.settle = settle                          # seconds to give a slow window before judging an action
         self.driver = driver
         self.mem = memory or Memory()
         self.norm = Normalizer()
@@ -247,12 +248,11 @@ class Engine:
             payload = inst.payload if action == "set_text" else None
             self._record(run_id, inst, tree, raw, node, top.score, action, top.why)
             ok = self.driver.perform(action, node, payload)
-            raw2, tree2 = self._observe()
-            verified = self._verify(inst, action, node, tree, tree2, payload)
-            if not verified and ok and action != "click" and tree2 is not None:      # flaky pattern -> physical click once
+            tree2, verified = self._await_change(inst, action, node, tree, payload)
+            # flaky pattern -> physical click once. Never for a close: a second press can answer the dialog it opened.
+            if not verified and ok and action != "click" and inst.intent != "close" and tree2 is not None:
                 self.driver.perform("click", node)
-                raw2, tree2 = self._observe()
-                verified = self._verify(inst, "click", node, tree, tree2, payload)
+                tree2, verified = self._await_change(inst, "click", node, tree, payload)
                 action += "+click"
             res.steps.append({"step": step, "action": action, "target": node.name or node.aid, "score": round(top.score, 2),
                               "why": top.why, "verified": verified})
@@ -296,6 +296,17 @@ class Engine:
         buttons = [n.name for n in tree.nodes if n.ctype == "Button" and tree.in_modal(n) and n.visible]
         res.status, res.alternatives = "needs_user", buttons
         res.message = f"blocked by dialog '{tree.nodes[tree.modal_root].name}': choose one of {buttons}"
+
+    def _await_change(self, inst, action, node, before: Tree, payload):
+        """Look until the action shows or `settle` runs out. Acting again on a window that is merely slow would
+        undo a toggle or press something twice."""
+        end = time.monotonic() + self.settle
+        while True:
+            _, after = self._observe()
+            verified = self._verify(inst, action, node, before, after, payload)
+            if verified or time.monotonic() >= end:
+                return after, verified
+            time.sleep(0.1)
 
     def _credit(self, inst, node, tree, cand):
         if cand.why == "memory":

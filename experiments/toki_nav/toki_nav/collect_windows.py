@@ -1,5 +1,5 @@
-"""Windows-only: pywinauto UIA collector + driver. *** UNTESTED: written on Linux, never executed on Windows. ***
-Treat as a first draft to validate on a real machine (see STATUS.md, "Windows validation").
+"""Windows-only: pywinauto UIA collector + driver. Only tried on Notepad, Calculator and Paint on a CI runner (smoke_windows.py).
+Treat as a first draft to validate on a real machine (see STATUS.md).
 Per-node COM calls (patterns, toggle state) are slow; expect tens-hundreds of ms for big trees.
 """
 from __future__ import annotations

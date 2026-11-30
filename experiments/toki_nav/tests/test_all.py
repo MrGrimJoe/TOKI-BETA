@@ -279,3 +279,30 @@ def test_asking_to_delete_is_allowed():
     d = Fake(N("Button", "Delete account", "", handle=1))
     Engine(d).run("click delete account")
     assert d.hit and d.hit[0][1] == 1
+
+
+# ---------------- a slow window is waited for, not pressed again ----------------
+class Slow(Fake):
+    """The effect of the first action only shows after a few looks (like a real dialog opening)."""
+    def __init__(self, *kids, after=3, **kw):
+        super().__init__(*kids, **kw)
+        self.after, self.looks = after, 0
+
+    def observe(self):
+        if self.hit:
+            self.looks += 1
+        mark = N("Text", f"state {int(self.looks >= self.after)}", handle="mark")
+        return N("Window", self.title, "", self.kids + [mark], handle="win")
+
+
+@pytest.mark.parametrize("text,button", [("click save", "Save"), ("close notepad", None)])
+def test_slow_window_is_acted_on_once(text, button):
+    d = Slow(N("Button", button, "", handle=1) if button else titlebar())
+    Engine(d).run(text)
+    assert len(d.hit) == 1
+
+
+def test_close_that_never_shows_is_not_pressed_twice():
+    d = Fake(titlebar(), changes=False)
+    r = Engine(d, settle=0.2).run("close notepad")
+    assert d.hit == [("invoke", "title-close")] and r.status == "failed"
