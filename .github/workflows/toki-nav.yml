@@ -1,0 +1,47 @@
+name: toki-nav
+
+# The toki_nav experiment: its tests on Linux and Windows, then its Windows driver against real apps.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - experiments/toki_nav/**
+      - .github/workflows/toki-nav.yml
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests -p no:cacheprovider
+        working-directory: experiments/toki_nav
+
+  windows-driver:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pywinauto comtypes
+      - run: python smoke_windows.py
+        working-directory: experiments/toki_nav
+        timeout-minutes: 12
