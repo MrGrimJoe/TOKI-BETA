@@ -7,6 +7,11 @@
 * A battery watch re-ran the whole answer when it fired; it now runs only the action (`condition_checker.action_part`).
 * Word-based, so it can miss wording it doesn't know, or hold a name containing a condition word (put it in quotes).
 
+## Click check measured on real apps (workflow `click-check`, 2026-11-30)
+
+* Latest run, 135 clicks over 14 apps, verdict compared with before/after screenshots: 119 "changed" and 12 "nothing changed" agreed; 3 "nothing changed" reports where pixels did differ (Chrome's current tab, Control Panel's Search, Paint's Home tab; not inspected by eye); 1 click reported normally with no visible change. 13 targets weren't found, not investigated.
+* Cost: median 1.6 s per click in total, about 1.2 s of it outside finding the control. Pinning the window cut clicks of 4 s or more from 16 to 1 on the 133 controls measured in both runs (slowest left: Paint's Save, 5.7 s).
+
 ## After 0.3.71 — careful clicking
 
 * Equally scored controls are no longer resolved by tree order: TOKI numbers them and waits (`app_control.AskUser`, answered through `AppController.answer_pending`). A label nested in its own button counts as one control. The question expires after 120 s, any other message drops it, and nothing is clicked if the matches changed meanwhile. A click chain stops at the question.
