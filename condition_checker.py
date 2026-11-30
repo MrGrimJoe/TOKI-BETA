@@ -113,6 +113,30 @@ def match_condition(condition_text: str) -> Optional[Callable[[], bool]]:
     return None
 
 
+_CONDITION_PART_RE = re.compile(
+    r"^\s*(?:(?:if|when|whenever|once|as soon as)\s+)?(?:(?:the|my|your)\s+)?(?:(?:laptop|pc|computer)(?:'s)?\s+)?"
+    r"(?:battery\s+(?:(?:is|gets|goes|becomes)\s+)?(?:low|full)|(?:(?:it(?:'s| is)?)\s+)?fully charged)\s*$", re.I)
+
+
+def action_part(condition_and_action: str) -> str:
+    """"if the battery is low, lock my pc" -> "lock my pc" (either order). The watch runs only this part: running the
+    whole sentence would just meet the condition wording again. Returns "" when there is no action left."""
+    text = condition_and_action.strip().rstrip(".!")
+    pieces = [p.strip() for p in re.split(r"\s*(?:[,;]|\bthen\b)\s*", text, flags=re.I) if p.strip()]
+    if len(pieces) > 1:
+        rest = [p for p in pieces if not _CONDITION_PART_RE.match(p)]
+        if len(rest) < len(pieces):
+            return ", ".join(rest)
+    # no separator: cut the condition wording out of the sentence, wherever it sits
+    span = re.search(
+        r"(?:\b(?:if|when|whenever|once|as soon as)\s+)?(?:\b(?:the|my|your)\s+)?(?:\b(?:laptop|pc|computer)(?:'s)?\s+)?"
+        r"(?:\bbattery\s+(?:(?:is|gets|goes|becomes)\s+)?(?:low|full)\b|(?:\bit(?:'s| is)?\s+)?\bfully charged\b)",
+        text, flags=re.I)
+    if not span:
+        return text
+    return re.sub(r"\s{2,}", " ", f"{text[:span.start()]} {text[span.end():]}").strip(" ,")
+
+
 @dataclass
 class PolledCondition:
     id: str

@@ -152,7 +152,7 @@ def _clean_process_name(raw: str) -> Optional[str]:
     """'a process' -> None, 'the app' -> None, 'all chrome windows' -> 'chrome', 'a zombie' -> 'zombie'.
     Words that only describe the KIND of thing (process, app, window...) are never a process name; returning None
     makes the caller ask which process, instead of running Stop-Process -Force on the article 'a'."""
-    words = _PROC_TAIL_RE.sub("", (raw or "").strip()).strip("'\"").split()
+    words = _PROC_TAIL_RE.sub("", _SOFTENER_RE.sub("", raw or "").strip()).strip("'\"").split()
     while words and words[0].lower() in _PROC_LEAD:
         words.pop(0)
     while words and words[-1].lower() in _PROC_TRAIL:
@@ -365,6 +365,47 @@ def looks_conditional(text: str) -> bool:
     means; that's the whole point of always asking for plain-language
     clarification instead of guessing (see module note above)."""
     return bool(_CONDITIONAL_RE.match(text.strip()))
+
+
+# A condition anywhere in an order ("lock my pc if i'm idle", "empty the bin unless ...") is something no command can
+# honour, so the orchestrator holds back anything that changes the system when this finds one.
+_SOFTENER_RE = re.compile(
+    r"\b(?:(?:if|when) you (?:can|could|would|like|want|get (?:a )?(?:chance|sec|second|minute|moment))|if possible|"
+    r"if you (?:don'?t|do not) mind|if (?:that'?s|it'?s) (?:ok|okay|fine|alright)|once (?:more|again|and for all))\b",
+    re.IGNORECASE)
+# "check if chrome is running" asks about something; it doesn't make anything depend on it.
+_INQUIRY_RE = re.compile(r"\b(?:check|see|tell me|show me|find out|ask|know|wonder|verify)\s+(?:if|whether|when)\b",
+                         re.IGNORECASE)
+_QUOTED_RE = re.compile(r"(?<![\w])(\"[^\"]*\"|'[^']*'|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019)(?![\w])")
+_ALWAYS_CONDITION = r"if|when|whenever|unless|in case|as soon as|as long as|provided that|every ?time|each time|only after|only before"
+# These also introduce ordinary phrases ("files created after monday"), so they count only before something clause-like.
+_MAYBE_CONDITION = r"once|after|before|while|until|till"
+_CLAUSE_LIKE = (r"(?=(?:the|my|your|a|an|this|that|it|its|i|i'm|im|you|we|he|she|they)\b|"
+                r"[^,;]*?\b(?:is|are|was|were|gets|has|have|finish(?:es|ed)?|complet(?:es?|ed)|close[sd]?|ends?|ended|"
+                r"opens?|opened|starts?|started|stops?|stopped|done|exits?|download(?:s|ed|ing)?|runs?|running|"
+                r"installs?|installed|loads?|loaded)\b)")
+_CONDITION_RE = re.compile(
+    rf"(?:(?<=[\s,;])|^)(?:(?P<a>{_ALWAYS_CONDITION})\s+(?=\S)|(?P<m>{_MAYBE_CONDITION})\s+{_CLAUSE_LIKE})",
+    re.IGNORECASE)
+_SHOULD_CONDITION_RE = re.compile(r"^\s*(?:(?:hey|ok|okay|toki|please|and)[\s,]+)*should\s+(?!i\b|we\b)[^,]+,", re.I)
+
+
+def condition_clause(text: str) -> Optional[str]:
+    """The conditional part of a request ("if the battery is low"), or None. Quoted text is never a condition,
+    and neither is a capitalised title such as "Before Sunrise"."""
+    plain = _QUOTED_RE.sub(" ", text or "")
+    plain = _INQUIRY_RE.sub(" ", _SOFTENER_RE.sub(" ", plain)).strip()
+    m = _SHOULD_CONDITION_RE.match(plain)
+    if m:
+        return m.group(0).strip(" ,")
+    for m in _CONDITION_RE.finditer(plain):
+        word, rest = (m.group("a") or m.group("m")), plain[m.end():]
+        following = rest.split()[:1]
+        if (m.start() > 0 and word[:1].isupper() and not word.isupper() and following
+                and following[0][:1].isupper() and following[0] != "I"):
+            continue
+        return re.split(r"[,;]", plain[m.start():])[0].strip()
+    return None
 
 
 # ─── Cancelling a scheduled/watched item ─────────────────────────────────────

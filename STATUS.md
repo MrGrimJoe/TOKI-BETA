@@ -1,5 +1,12 @@
 # TOKI — current status
 
+## After 0.3.71 — conditional orders no longer run straight away
+
+* "lock my pc if i am idle", "empty the recycle bin unless ...", "kill chrome when i am done" and similar ran the command at once. Anything in `_NEVER_RUN_ON_A_CONDITION` (plus caution/destructive library commands) is now held with an explanation (`extractor.condition_clause`). In a multi-step message a condition holds every such step.
+* Quoted text, capitalised titles, "check/tell me if ...", and softeners ("if you can", "when you get a chance") don't count. "kill chrome if you can" no longer makes that the process name.
+* A battery watch re-ran the whole answer when it fired; it now runs only the action (`condition_checker.action_part`).
+* Word-based, so it can miss wording it doesn't know, or hold a name containing a condition word (put it in quotes).
+
 ## After 0.3.71 — careful clicking
 
 * Equally scored controls are no longer resolved by tree order: TOKI numbers them and waits (`app_control.AskUser`, answered through `AppController.answer_pending`). A label nested in its own button counts as one control. The question expires after 120 s, any other message drops it, and nothing is clicked if the matches changed meanwhile. A click chain stops at the question.

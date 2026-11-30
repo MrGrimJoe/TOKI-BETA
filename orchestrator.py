@@ -78,7 +78,7 @@ from extractor import (
     MISSING_SLOT_QUESTIONS, GENERATE_FILE_SKIP_NAME_ANSWERS, file_index,
     is_anaphoric_reference, resolve_anaphoric_target, ANAPHORA_ELIGIBLE_INTENTS,
     resolve_move_or_copy_with_context,
-    find_time_expression, looks_conditional, looks_like_cancel_scheduled, format_delay,
+    find_time_expression, looks_conditional, condition_clause, looks_like_cancel_scheduled, format_delay,
     looks_like_bare_timer,
     looks_like_start_seeing, looks_like_stop_seeing,
     looks_like_start_listening, looks_like_stop_listening,
@@ -115,7 +115,7 @@ from wcl_resolver import WCLResolver
 from tier_a_wcl_map import is_equivalent
 from vocab_staging import log_graph_ask, confirm_graph_ask, reject_graph_ask
 from scheduler import ScheduledCommandManager, SchedulerFullError
-from condition_checker import ConditionPoller, match_condition, CHECKABLE_CONDITIONS_SUMMARY
+from condition_checker import ConditionPoller, match_condition, action_part, CHECKABLE_CONDITIONS_SUMMARY
 from plugin_manager import plugin_manager as _plugin_manager
 
 
@@ -331,6 +331,15 @@ INTENTS: Dict[str, Dict[str, Any]] = {**_BASE_INTENTS, **INTENTS_EXTENDED, **INT
 _plugin_manager.load_all()
 INTENTS.update(_plugin_manager.intents)
 _plugin_manager.fire_startup()
+
+# Orders that change something and can't be taken back by saying so: never run these when the request carries a
+# condition ("... if i'm idle"), because nothing downstream honours it. Scheduling is here so a delayed command isn't
+# accepted and then refused when it fires.
+_NEVER_RUN_ON_A_CONDITION = frozenset({
+    "DELETE_ITEM", "KILL_PROCESS", "EMPTY_RECYCLE_BIN", "LOCK_WORKSTATION", "MOVE_ITEM", "COPY_ITEM", "RENAME_ITEM",
+    "SORT_FOLDER_BY_TYPE", "GROUP_FILES_BY_EXTENSION", "ORGANIZE_FILES_BY_TOPIC", "TOGGLE_MUTE", "LAUNCH_APP",
+    "OPEN_ITEM", "CLICK_ELEMENT", "DOUBLE_CLICK_ELEMENT", "RIGHT_CLICK_ELEMENT", "RUN_MACRO", "SCHEDULE_COMMAND",
+})
 
 # GENERATE_FILE isn't a template/api/chat intent like the others -- it has
 # its own "kind" so process_request() routes it to generator.py instead of
@@ -1540,6 +1549,7 @@ class WindowsAIAssistant:
         # log_graph_ask()/confirm_graph_ask() below for the staging-DB
         # write this feeds.
         self._pending_graph_ask: Optional[Dict[str, Any]] = None
+        self._chain_condition: Optional[str] = None
         # BETA 0.3.49: set when a bare "start/stop recording" couldn't be
         # resolved (start: genuinely no text signal left; stop: both macro
         # and dictation happened to be active at once) -- see
@@ -1980,6 +1990,8 @@ class WindowsAIAssistant:
             user_prompt = polite_order(user_prompt)
 
         segments = _split_chain_if_viable(user_prompt, self.graph_router)
+        # In "lock my pc and kill chrome if i'm idle" the condition may govern every step, so it holds all of them.
+        self._chain_condition = condition_clause(user_prompt) if len(segments) > 1 else None
 
         if len(segments) == 1:
             # No chaining involved -- identical to pre-chaining behavior.
@@ -3176,6 +3188,10 @@ class WindowsAIAssistant:
         answered (or explicitly skipped) once this turn.
         """
         meta = _intent_meta(intent)
+        if intent in _NEVER_RUN_ON_A_CONDITION or meta.get("wcl_danger_level") in ("caution", "destructive"):
+            clause = condition_clause(user_prompt) or self._chain_condition
+            if clause:
+                return self._hold_conditional(intent, user_prompt, clause)
         if meta.get("wcl_danger_level") in ("caution", "destructive"):
             return self._ask_for_confirmation(intent, user_prompt, slots, context, meta)
         return self._dispatch(
@@ -3183,6 +3199,15 @@ class WindowsAIAssistant:
             on_output, on_done, on_thinking_token, on_generate_token, on_generate_done,
             skip_generate_name_check=skip_generate_name_check,
         )
+
+    def _hold_conditional(self, intent: str, user_prompt: str, clause: str) -> Dict[str, Any]:
+        """Say why nothing ran. Deliberately leaves no pending question: the next message is a fresh request."""
+        watchable = " or ".join(f'"{c}"' for c in CHECKABLE_CONDITIONS_SUMMARY)
+        note = (f"I haven't done anything, because that depends on a condition (\"{clause}\") and I would have run it "
+                f"straight away. To run it now, say it without that part. To have me wait, start with \"if\" "
+                f"(I can watch for {watchable}), or give a delay such as \"in 10 minutes\".")
+        self._commit_history(user_prompt, note)
+        return {"thinking": "", "response": note, "kind": "chat"}
 
     def _ask_for_confirmation(
         self, intent: str, user_prompt: str, slots: Dict[str, str], context: str, meta: Dict[str, Any],
@@ -3690,7 +3715,11 @@ class WindowsAIAssistant:
                 self._commit_history(user_prompt, note, intent=intent)
                 return {"thinking": "", "response": note, "kind": "chat"}
 
-            action_text = condition_and_action
+            action_text = action_part(condition_and_action)
+            if not action_text:
+                note = f"Done. I can watch for that, but tell me what to do too: \"{condition_and_action}\" has no action."
+                self._commit_history(user_prompt, note, intent=intent)
+                return {"thinking": "", "response": note, "kind": "chat"}
 
             def _on_true():
                 try:
